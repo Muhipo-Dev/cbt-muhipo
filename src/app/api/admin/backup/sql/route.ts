@@ -176,7 +176,11 @@ function splitSqlStatements(sqlText: string): string[] {
     }
 
     if (inString) {
-      if (char === '\\') {
+      if (inString === "'" && char === "'" && nextChar === "'") {
+        // SQL standard escaped single quote ('') inside string literal
+        currentStatement += "''";
+        i++;
+      } else if (inString !== "'" && char === '\\') {
         escapeNext = true;
         currentStatement += char;
       } else if (char === inString) {

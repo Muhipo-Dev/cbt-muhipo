@@ -1735,6 +1735,41 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
       });
     }
 
+    if (action === 'GENERATE_TOKEN_UJIAN' || action === 'UPDATE_TOKEN_UJIAN') {
+      const { token, length = 6, ujianId } = body;
+      const nextToken =
+        action === 'UPDATE_TOKEN_UJIAN'
+          ? String(token || '').trim().toUpperCase()
+          : generateRandomToken(Math.min(8, Math.max(4, Number(length) || 6)));
+
+      if (!nextToken || nextToken.length < 4) {
+        return NextResponse.json(
+          { success: false, message: 'Token ujian minimal 4 karakter.' },
+          { status: 400 }
+        );
+      }
+
+      if (ujianId && typeof ujianId === 'string') {
+        await prisma.ujian.update({
+          where: { id: ujianId },
+          data: { token: nextToken },
+        });
+        invalidateExamScheduleCaches(ujianId);
+      } else {
+        await prisma.ujian.updateMany({
+          where: { status: { not: 'NONAKTIF' } },
+          data: { token: nextToken },
+        });
+        invalidateExamScheduleCaches();
+      }
+
+      return NextResponse.json({
+        success: true,
+        token: nextToken,
+        message: `Token ujian berhasil diperbarui menjadi '${nextToken}'.`,
+      });
+    }
+
     // --- 6. RESET PASSWORD & STATUS PESERTA ---
     if (action === 'RESET_PASSWORD') {
       const { userId, id, newPassword } = body;

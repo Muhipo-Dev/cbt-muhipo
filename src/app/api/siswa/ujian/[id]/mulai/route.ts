@@ -475,7 +475,7 @@ export async function POST(
     if (totalPelanggaran >= 5) {
       await prisma.pesertaUjian.update({
         where: { id: peserta.id },
-        data: { status: 'TERKUNCI' },
+        data: { status: 'TERKUNCI', waktuSelesai: peserta.waktuSelesai || now },
       });
       return NextResponse.json(
         {

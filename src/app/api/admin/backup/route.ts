@@ -303,6 +303,7 @@ export async function GET(request: NextRequest) {
     // FULL DATABASE BACKUP JSON
     const [
       pengaturanList,
+      modulList,
       kelasList,
       usersList,
       mapelList,
@@ -315,6 +316,7 @@ export async function GET(request: NextRequest) {
       logList,
     ] = await Promise.all([
       (prisma as any).pengaturanSistem.findMany(),
+      prisma.modul.findMany(),
       prisma.kelas.findMany(),
       prisma.user.findMany(),
       prisma.mataPelajaran.findMany(),
@@ -340,6 +342,7 @@ export async function GET(request: NextRequest) {
         },
         counts: {
           pengaturan: pengaturanList.length,
+          modul: modulList.length,
           kelas: kelasList.length,
           users: usersList.length,
           mataPelajaran: mapelList.length,
@@ -351,6 +354,7 @@ export async function GET(request: NextRequest) {
       },
       data: {
         pengaturanSistem: pengaturanList,
+        modul: modulList,
         kelas: kelasList,
         users: usersList,
         mataPelajaran: mapelList,
@@ -394,6 +398,22 @@ export async function POST(request: NextRequest) {
 
     const response = await handleBackupPostAction(user, body);
     if (response.status === 200 && action) {
+      const g = globalThis as unknown as {
+        __cbtActiveUjianCatalogCache?: unknown;
+        __cbtMulaiUjianCache?: Map<string, unknown>;
+        __cbtSelesaiUjianCache?: Map<string, unknown>;
+        __cbtProktorCache?: Map<string, unknown>;
+        __cbtPengaturanCache?: unknown;
+        __cbtTimeOffsetCache?: unknown;
+        __cbtActiveExamStudentCache?: Map<string, unknown>;
+      };
+      g.__cbtActiveUjianCatalogCache = undefined;
+      g.__cbtMulaiUjianCache?.clear();
+      g.__cbtSelesaiUjianCache?.clear();
+      g.__cbtProktorCache?.clear();
+      g.__cbtPengaturanCache = undefined;
+      g.__cbtTimeOffsetCache = undefined;
+      g.__cbtActiveExamStudentCache?.clear();
       await recordAdminAuditLog({
         user,
         action,
@@ -729,6 +749,7 @@ async function handleBackupPostAction(user: any, body: any): Promise<NextRespons
           waktuSelesai: endDt,
           status: u.status,
           lockBrowser: Boolean(u.lockBrowser),
+          modePenilaian: u.modePenilaian === 'SKALA_100' ? 'SKALA_100' : 'POIN_SOAL',
           acakSoal: Boolean(u.acakSoal),
           acakOpsi: Boolean(u.acakOpsi),
           tampilkanHasil: Boolean(u.tampilkanHasil),
