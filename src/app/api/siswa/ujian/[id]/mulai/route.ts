@@ -228,6 +228,13 @@ export async function POST(
       }, { status: 403 });
     }
 
+    if (ujian.status === 'SELESAI' && (!peserta || peserta.status === 'BELUM_MULAI')) {
+      return NextResponse.json({
+        success: false,
+        message: 'Jadwal ujian ini telah berakhir/ditutup oleh pengawas.',
+      }, { status: 403 });
+    }
+
     // Helper pembentuk urutan soal per siswa (Fisher-Yates Shuffle)
     const generateStudentSoalOrder = () => {
       const soalIds = (ujian.mataPelajaran.soalList as any[]).map((s: any) => s.id);

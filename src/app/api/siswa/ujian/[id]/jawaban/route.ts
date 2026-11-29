@@ -110,13 +110,13 @@ export async function POST(
               },
             },
             update: {
-              jawabanDipilih: item.jawabanDipilih !== undefined ? String(item.jawabanDipilih) : undefined,
+              jawabanDipilih: item.jawabanDipilih !== undefined && item.jawabanDipilih !== null ? String(item.jawabanDipilih) : undefined,
               raguRagu: item.raguRagu !== undefined ? Boolean(item.raguRagu) : undefined,
             },
             create: {
               pesertaUjianId: pesertaUjian.id,
               soalId: item.soalId,
-              jawabanDipilih: item.jawabanDipilih !== undefined ? String(item.jawabanDipilih) : '',
+              jawabanDipilih: item.jawabanDipilih !== undefined && item.jawabanDipilih !== null ? String(item.jawabanDipilih) : '',
               raguRagu: item.raguRagu !== undefined ? Boolean(item.raguRagu) : false,
             },
           })
@@ -153,13 +153,13 @@ export async function POST(
           },
         },
         update: {
-          jawabanDipilih: jawabanDipilih !== undefined ? String(jawabanDipilih) : undefined,
+          jawabanDipilih: jawabanDipilih !== undefined && jawabanDipilih !== null ? String(jawabanDipilih) : undefined,
           raguRagu: raguRagu !== undefined ? Boolean(raguRagu) : undefined,
         },
         create: {
           pesertaUjianId: pesertaUjian.id,
           soalId,
-          jawabanDipilih: jawabanDipilih !== undefined ? String(jawabanDipilih) : '',
+          jawabanDipilih: jawabanDipilih !== undefined && jawabanDipilih !== null ? String(jawabanDipilih) : '',
           raguRagu: raguRagu !== undefined ? Boolean(raguRagu) : false,
         },
       });

@@ -305,9 +305,9 @@ export async function POST(request: NextRequest) {
           continue;
         }
         if (inSingleQuote) {
-          if (ch === '\\') {
-            escaped = true;
-            out += ch;
+          if (ch === "'" && i + 1 < stmt.length && stmt[i + 1] === "'") {
+            out += "''";
+            i++;
           } else if (ch === "'") {
             inSingleQuote = false;
             out += ch;

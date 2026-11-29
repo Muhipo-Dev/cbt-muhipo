@@ -160,7 +160,7 @@ export async function POST(
     if (clientJawabanMap && Object.keys(clientJawabanMap).length > 0) {
       for (const [soalId, item] of Object.entries(clientJawabanMap)) {
         if (!soalId || !item || !validSoalIdSet.has(soalId)) continue;
-        const chosenVal = item.jawabanDipilih !== undefined ? String(item.jawabanDipilih) : '';
+        const chosenVal = item.jawabanDipilih !== undefined && item.jawabanDipilih !== null ? String(item.jawabanDipilih) : '';
         const raguVal = Boolean(item.raguRagu);
         const existing = mergedJawabanBySoalId.get(soalId);
         if (existing) {

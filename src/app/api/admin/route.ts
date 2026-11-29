@@ -1561,7 +1561,7 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
         data: {
           kodeUjian: kodeUjian?.trim(),
           judul: judul?.trim(),
-          deskripsi: deskripsi?.trim() || null,
+          deskripsi: deskripsi !== undefined ? (deskripsi?.trim() || null) : undefined,
           mataPelajaranId: targetMapelId || undefined,
           durasiMenit: durasiMenit !== undefined && durasiMenit !== '' ? finalDurasi : undefined,
           minSoal: minSoal !== undefined ? nextMinSoal : undefined,

@@ -163,8 +163,8 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const user = await getSessionUser();
-    if (!user || !['SUPERADMIN', 'ADMIN', 'GURU', 'PROKTOR'].includes(user.role)) {
-      return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
+    if (!user || !['SUPERADMIN', 'ADMIN'].includes(user.role)) {
+      return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: user ? 403 : 401 });
     }
 
     const body = await request.json();
