@@ -74,7 +74,7 @@ def analyze_single_student(peserta: Dict[str, Any]) -> Dict[str, Any]:
                 'weight': VIOLATION_WEIGHTS.get(act, 10.0)
             })
 
-    total_violation_count = len(violation_events)
+    total_violation_count = max(len(violation_events), int(peserta.get('jumlahPelanggaran', 0) or 0))
 
     # 1. Base Score dari bobot tipe pelanggaran
     base_score = 0.0

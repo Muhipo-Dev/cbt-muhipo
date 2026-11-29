@@ -177,6 +177,7 @@ export function ModulDaftarView({
           mediaAudio: editingSoal.mediaAudio,
           mediaGambar: editingSoal.mediaGambar,
           kunciJawabanTeks: editingSoal.kunciJawabanTeks,
+          matchingData: editingSoal.matchingData,
           opsiJawaban: editingSoal.opsiJawaban,
         }),
       })
@@ -268,6 +269,7 @@ export function ModulDaftarView({
           mediaAudio: selectedSoalForJawaban.mediaAudio,
           mediaGambar: selectedSoalForJawaban.mediaGambar,
           kunciJawabanTeks: kunciJawabanTeks,
+          matchingData: selectedSoalForJawaban.matchingData,
           opsiJawaban: opsiList,
         }),
       })

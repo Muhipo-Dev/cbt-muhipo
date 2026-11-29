@@ -882,8 +882,8 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
             bobot: bobot !== undefined && Number(bobot) > 0 ? Number(bobot) : existingSoal.bobot,
             mediaGambar: mediaGambar !== undefined ? mediaGambar : existingSoal.mediaGambar,
             mediaAudio: mediaAudio !== undefined ? mediaAudio : existingSoal.mediaAudio,
-            kunciJawabanTeks: isChoiceType ? null : cleanKunciTeks,
-            matchingData: tipeSoal === 'MENJODOHKAN' ? rawMatchingString : null,
+            kunciJawabanTeks: isChoiceType ? null : (kunciJawabanTeks !== undefined ? cleanKunciTeks : existingSoal.kunciJawabanTeks),
+            matchingData: tipeSoal === 'MENJODOHKAN' ? (matchingData !== undefined ? rawMatchingString : existingSoal.matchingData) : null,
           },
         });
 

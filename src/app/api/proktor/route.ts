@@ -224,7 +224,7 @@ export async function GET(request: NextRequest) {
             },
           },
           logs: {
-            take: 10,
+            take: 20,
             orderBy: { createdAt: 'desc' },
             select: {
               id: true,
@@ -569,7 +569,7 @@ export async function POST(request: NextRequest) {
 
       const pu = await prisma.pesertaUjian.update({
         where: { id: pesertaUjianId },
-        data: { status: 'SEDANG_MENGERJAKAN' },
+        data: { status: 'SEDANG_MENGERJAKAN', waktuSelesai: null },
         include: { siswa: true },
       });
       await prisma.logAktivitasUjian.create({
@@ -723,7 +723,7 @@ export async function POST(request: NextRequest) {
       if (peserta && peserta.status === 'TERKUNCI') {
         await prisma.pesertaUjian.update({
           where: { id: pesertaUjianId },
-          data: { status: 'SEDANG_MENGERJAKAN' },
+          data: { status: 'SEDANG_MENGERJAKAN', waktuSelesai: null },
         });
       }
 
@@ -775,7 +775,7 @@ export async function POST(request: NextRequest) {
 
         await prisma.pesertaUjian.updateMany({
           where: { ujianId, status: 'TERKUNCI' },
-          data: { status: 'SEDANG_MENGERJAKAN' },
+          data: { status: 'SEDANG_MENGERJAKAN', waktuSelesai: null },
         });
       }
 
