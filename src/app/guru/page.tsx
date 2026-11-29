@@ -1380,7 +1380,7 @@ export default function GuruDashboardPage() {
   const totalSiswaTerkoreksi = koreksiData?.hasilList?.length || 0;
 
   return (
-    <div className="min-h-screen relative flex flex-col justify-between bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 selection:bg-blue-600 selection:text-white transition-colors duration-300 overflow-x-hidden">
+    <div className="min-h-screen relative flex flex-col justify-between bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 selection:bg-blue-600 selection:text-white transition-colors duration-300 overflow-x-clip">
       {/* Background Flat Kontras Tinggi (Ultra Cepat & Ringan) */}
       <div className="fixed inset-0 -z-30 w-full h-full bg-slate-100 dark:bg-slate-950 pointer-events-none" />
 

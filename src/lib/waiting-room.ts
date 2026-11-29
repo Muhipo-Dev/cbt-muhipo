@@ -1,3 +1,5 @@
+import os from 'os';
+
 export interface QueueSlot {
   token: string;
   ip: string;
@@ -19,9 +21,9 @@ export interface WaitingRoomMetrics {
 }
 
 class WaitingRoomManager {
-  // Parameter Kapasitas & Perlindungan Lonjakan Beban (High Capacity CBT)
-  public maxConcurrentActive = 1000; // Kapasitas 1000 pengguna aktif serentak
-  public maxRpsThreshold = 250; // Kuota traffic hingga 250 req/detik
+  // Parameter Kapasitas & Perlindungan Lonjakan Beban (High Capacity CBT: 800+ perangkat)
+  public maxConcurrentActive = 1200; // Kapasitas 1200 pengguna aktif serentak (aman untuk 790 siswa + 10 admin)
+  public maxRpsThreshold = 500; // Kuota traffic hingga 500 req/detik sebelum antrean aktif
   public tokenTtlMs = 15 * 60 * 1000; // Masa berlaku tiket admit (15 menit)
   public queueTtlMs = 5 * 60 * 1000; // Masa tunggu tiket antrean
   public forceEnabled = false; // Mode darurat aktif manual oleh admin
@@ -86,11 +88,12 @@ class WaitingRoomManager {
       this.currentCpuPercent = 0;
     }
 
-    // Kalkulasi RAM Process Heap vs Total Heap
+    // Kalkulasi RAM Sistem (OS) agar tidak false-positive akibat fluktuasi V8 heapTotal
     try {
-      if (typeof process !== 'undefined' && typeof (process as any).memoryUsage === 'function') {
-        const mem = (process as any).memoryUsage();
-        this.currentRamPercent = Math.round((mem.heapUsed / mem.heapTotal) * 100);
+      const totalMem = os.totalmem();
+      const freeMem = os.freemem();
+      if (totalMem > 0) {
+        this.currentRamPercent = Math.round(((totalMem - freeMem) / totalMem) * 100);
       }
     } catch {
       this.currentRamPercent = 0;
@@ -270,6 +273,5 @@ const globalForWaitingRoom = globalThis as unknown as {
 export const waitingRoomService =
   globalForWaitingRoom.waitingRoomManager ?? new WaitingRoomManager();
 
-if (process.env.NODE_ENV !== 'production') {
-  globalForWaitingRoom.waitingRoomManager = waitingRoomService;
-}
+// Wajib disimpan di globalThis baik dev maupun production agar proxy.ts & API route berbagi state yang sama!
+globalForWaitingRoom.waitingRoomManager = waitingRoomService;

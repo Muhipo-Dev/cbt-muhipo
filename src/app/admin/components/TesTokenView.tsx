@@ -196,7 +196,7 @@ export function TesTokenView({
                     <span className="font-bold text-slate-800 dark:text-slate-200">{u.judul}</span>
                   </div>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Mapel: {u.bankSoal?.mataPelajaran?.nama || '-'} • Durasi: {u.durasiMenit} Menit
+                    Mapel: {u.mataPelajaran?.nama || u.bankSoal?.mataPelajaran?.nama || '-'} • Durasi: {u.durasiMenit} Menit
                   </p>
                 </div>
 

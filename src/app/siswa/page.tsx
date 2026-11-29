@@ -225,7 +225,7 @@ export default function SiswaPortalPage() {
   });
 
   return (
-    <div className="min-h-screen relative flex flex-col justify-between bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 selection:bg-blue-600 selection:text-white overflow-x-hidden">
+    <div className="min-h-screen relative flex flex-col justify-between bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 selection:bg-blue-600 selection:text-white overflow-x-clip">
       {/* Navbar Sejajar max-w-6xl */}
       <AppNavbar
         appTitle={pengaturan?.appTitle ? pengaturan.appTitle : 'CBT'}

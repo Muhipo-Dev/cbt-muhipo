@@ -37,6 +37,7 @@ interface RichSoalEditorProps {
 const KATEX_TEMPLATES = [
   { label: 'Pecahan', snippet: '$\\frac{a}{b}$' },
   { label: 'Akar', snippet: '$\\sqrt{x}$' },
+  { label: 'Akar-n', snippet: '$\\sqrt[3]{x}$' },
   { label: 'Pangkat', snippet: '$x^{2}$' },
   { label: 'Indeks', snippet: '$x_{1}$' },
   { label: 'Kali', snippet: '$\\times$' },
@@ -45,21 +46,32 @@ const KATEX_TEMPLATES = [
   { label: 'Derajat', snippet: '$90^{\\circ}$' },
   { label: 'Pi', snippet: '$\\pi$' },
   { label: 'Sigma', snippet: '$\\sum_{i=1}^{n}$' },
+  { label: 'Delta (Δ)', snippet: '$\\Delta$' },
+  { label: 'Omega (Ω)', snippet: '$\\Omega$' },
+  { label: 'Mikro (μ)', snippet: '$\\mu$' },
+  { label: 'Lambda (λ)', snippet: '$\\lambda$' },
+  { label: 'Vektor', snippet: '$\\vec{F}$' },
+  { label: 'Reaksi →', snippet: '$\\rightarrow$' },
+  { label: 'Setimbang ⇌', snippet: '$\\rightleftharpoons$' },
+  { label: 'Kimia H₂O', snippet: '$\\ce{H2O}$' },
+  { label: 'Ion SO₄²⁻', snippet: '$\\ce{SO4^{2-}}$' },
 ]
 
 const ARABIC_TEMPLATES = [
   { label: 'Bismillah', snippet: 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ' },
-  { label: 'Fathah', snippet: 'ـَ' },
-  { label: 'Kasrah', snippet: 'ـِ' },
-  { label: 'Dammah', snippet: 'ـُ' },
-  { label: 'Sukun', snippet: 'ـْ' },
-  { label: 'Tasydid', snippet: 'ـّ' },
+  { label: 'Fathah', snippet: '\u064E' },
+  { label: 'Kasrah', snippet: '\u0650' },
+  { label: 'Dammah', snippet: '\u064F' },
+  { label: 'Sukun', snippet: '\u0652' },
+  { label: 'Tasydid', snippet: '\u0651' },
   { label: 'Tanda Tanya', snippet: '؟' },
+  { label: 'Koma Arab', snippet: '،' },
 ]
 
 export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const savedRangeRef = useRef<Range | null>(null)
   const [isSourceMode, setIsSourceMode] = useState(false)
   const [showKatex, setShowKatex] = useState(false)
   const [showArabic, setShowArabic] = useState(false)
@@ -68,6 +80,7 @@ export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorP
   const [tableCols, setTableCols] = useState(3)
   const [showPreview, setShowPreview] = useState(true)
   const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!isSourceMode && editorRef.current && editorRef.current.innerHTML !== value) {
@@ -88,13 +101,74 @@ export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorP
     syncDom()
   }
 
+  const saveSelection = () => {
+    const el = editorRef.current
+    if (!el) return
+    const sel = window.getSelection()
+    if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+      savedRangeRef.current = sel.getRangeAt(0).cloneRange()
+    }
+  }
+
   const insertHtml = (html: string) => {
     if (isSourceMode) {
       onChange((value || '') + html)
       return
     }
-    editorRef.current?.focus()
-    document.execCommand('insertHTML', false, html)
+    const el = editorRef.current
+    if (!el) {
+      onChange((value || '') + html)
+      return
+    }
+
+    const beforeHtml = el.innerHTML
+    el.focus()
+
+    try {
+      const sel = window.getSelection()
+      let targetRange: Range | null = null
+
+      if (savedRangeRef.current && el.contains(savedRangeRef.current.commonAncestorContainer)) {
+        targetRange = savedRangeRef.current.cloneRange()
+      } else if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+        targetRange = sel.getRangeAt(0).cloneRange()
+      }
+
+      const frag = document.createRange().createContextualFragment(html)
+      const lastInsertedNode = frag.lastChild
+
+      if (targetRange) {
+        targetRange.deleteContents()
+        targetRange.insertNode(frag)
+        if (lastInsertedNode) {
+          const afterRange = document.createRange()
+          afterRange.setStartAfter(lastInsertedNode)
+          afterRange.collapse(true)
+          if (sel) {
+            sel.removeAllRanges()
+            sel.addRange(afterRange)
+          }
+          savedRangeRef.current = afterRange.cloneRange()
+        }
+      } else {
+        el.appendChild(frag)
+        if (lastInsertedNode && sel) {
+          const afterRange = document.createRange()
+          afterRange.setStartAfter(lastInsertedNode)
+          afterRange.collapse(true)
+          sel.removeAllRanges()
+          sel.addRange(afterRange)
+          savedRangeRef.current = afterRange.cloneRange()
+        }
+      }
+    } catch {
+      // Fallback langsung ke DOM di bawah
+    }
+
+    if (el.innerHTML === beforeHtml) {
+      el.insertAdjacentHTML('beforeend', html)
+    }
+
     syncDom()
   }
 
@@ -199,17 +273,36 @@ export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorP
   }
 
   const uploadImageFile = async (file: File) => {
+    const MAX_SIZE_MB = 200
+    if (file.size > MAX_SIZE_MB * 1024 * 1024) {
+      setUploadError(
+        `Ukuran gambar (${(file.size / (1024 * 1024)).toFixed(1)} MB) melebihi batas maksimal ${MAX_SIZE_MB} MB.`
+      )
+      return
+    }
     try {
       setUploading(true)
+      setUploadError(null)
       const formData = new FormData()
-      formData.append('file', file)
-      const res = await fetch('/api/upload', { method: 'POST', body: formData })
-      const data = await res.json()
-      if (res.ok && data?.url) {
+      const safeFileName = file.name || `paste_${Date.now()}.png`
+      formData.append('file', file, safeFileName)
+      const res = await fetch('/api/admin/files', { method: 'POST', body: formData })
+      const data = await res.json().catch(() => ({}))
+      const uploadedUrl = data?.data?.[0]?.url || data?.url
+      if (res.ok && uploadedUrl) {
         insertHtml(
-          `<img src="${data.url}" alt="Gambar Soal" class="cbt-zoomable-media my-2 max-h-72 max-w-full object-contain cursor-zoom-in" />`
+          `<img src="${uploadedUrl}" alt="Gambar Soal" class="cbt-zoomable-media my-2 max-h-72 max-w-full object-contain cursor-zoom-in" />`
+        )
+      } else {
+        setUploadError(
+          data?.message ||
+            'Gagal mengunggah gambar. Pastikan Anda login sebagai Admin/Guru, ukuran file maksimal 200 MB, dan format gambar didukung (JPG/PNG/WEBP/GIF).'
         )
       }
+    } catch {
+      setUploadError(
+        'Koneksi gagal saat mengunggah gambar. Periksa jaringan Anda atau gunakan tombol Gambar / paste ulang.'
+      )
     } finally {
       setUploading(false)
     }
@@ -443,6 +536,20 @@ export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorP
         </div>
       )}
 
+      {/* Upload Error Feedback */}
+      {uploadError && (
+        <div className="p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 rounded text-xs text-red-700 dark:text-red-300 flex items-start justify-between gap-2">
+          <span>{uploadError}</span>
+          <button
+            type="button"
+            onClick={() => setUploadError(null)}
+            className="text-red-500 hover:text-red-700 font-bold px-1 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Editor Area */}
       {isSourceMode ? (
         <textarea
@@ -458,7 +565,12 @@ export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorP
           dir="auto"
           contentEditable
           onInput={syncDom}
-          onBlur={syncDom}
+          onKeyUp={saveSelection}
+          onMouseUp={saveSelection}
+          onBlur={() => {
+            saveSelection()
+            syncDom()
+          }}
           onKeyDown={(e) => {
             if (!(e.ctrlKey || e.metaKey)) return
             const key = e.key.toLowerCase()
@@ -479,15 +591,17 @@ export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorP
           onPaste={async (e) => {
             const items = Array.from(e.clipboardData?.items || [])
             const imageItem = items.find((item) => item.type.startsWith('image/'))
-            if (imageItem) {
+            const files = Array.from(e.clipboardData?.files || [])
+            const imageFileFromList = files.find((f) => f.type.startsWith('image/'))
+            const file = imageItem?.getAsFile() || imageFileFromList || null
+            if (file) {
               e.preventDefault()
-              const file = imageItem.getAsFile()
-              if (file) await uploadImageFile(file)
+              await uploadImageFile(file)
               return
             }
             setTimeout(syncDom, 20)
           }}
-          className="w-full min-h-[150px] max-h-[320px] p-3 text-sm bg-white dark:bg-slate-950 border border-t-0 border-slate-300 dark:border-white/20 rounded-b-md focus:outline-none focus:border-blue-500 overflow-y-auto leading-relaxed"
+          className="w-full min-h-[160px] max-h-[340px] p-3 text-sm bg-white dark:bg-slate-950 border border-t-0 border-slate-300 dark:border-white/20 rounded-b-md focus:outline-none focus:border-blue-500 overflow-y-auto overscroll-contain leading-relaxed"
         />
       )}
 

@@ -93,7 +93,7 @@ export default function SingleSignInLoginPage() {
   };
 
   return (
-    <div className="min-h-screen min-h-[100dvh] relative flex flex-col justify-between text-slate-900 dark:text-slate-100 selection:bg-blue-600 selection:text-white overflow-x-hidden overflow-y-auto bg-slate-100 dark:bg-slate-950 transition-colors duration-300">
+    <div className="min-h-screen min-h-[100dvh] relative flex flex-col justify-between text-slate-900 dark:text-slate-100 selection:bg-blue-600 selection:text-white overflow-x-clip bg-slate-100 dark:bg-slate-950 transition-colors duration-300">
       {/* Background Flat Kontras Tinggi (Ringan & Cepat Tanpa Beban Gambar) */}
       <div className="fixed inset-0 bg-slate-100 dark:bg-slate-950 -z-10 pointer-events-none" />
 

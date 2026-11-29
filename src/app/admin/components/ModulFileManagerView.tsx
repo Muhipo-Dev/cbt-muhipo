@@ -56,8 +56,8 @@ export function ModulFileManagerView({
     const selectedFiles = e.target.files
     if (!selectedFiles || selectedFiles.length === 0) return
 
-    // Cek batas ukuran maksimal 300MB per file
-    const MAX_SIZE_MB = 300
+    // Cek batas ukuran maksimal 200MB per file
+    const MAX_SIZE_MB = 200
     for (let i = 0; i < selectedFiles.length; i++) {
       if (selectedFiles[i].size > MAX_SIZE_MB * 1024 * 1024) {
         showNotification(

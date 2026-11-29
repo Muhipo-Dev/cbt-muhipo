@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { resolveAuditPreContext, recordAdminAuditLog } from '@/lib/admin-audit';
 import { TipeSoal } from '@/lib/enums';
 import { convertEquationToKatex } from '@/lib/katexConverter';
 import { extractAndCompressBase64Media, cacheExternalImagesToLocal } from '@/lib/mediaCompression';
@@ -206,6 +207,27 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { action } = body;
 
+    const preContext = await resolveAuditPreContext(action, body);
+    const response = await handleGuruSoalPostAction(user, body);
+    if (response.status === 200 && action) {
+      await recordAdminAuditLog({
+        user,
+        action,
+        body,
+        preContext,
+      });
+    }
+    return response;
+  } catch (error: any) {
+    console.error('Guru topik & soal post error:', error);
+    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  }
+}
+
+async function handleGuruSoalPostAction(user: any, body: any): Promise<NextResponse> {
+  try {
+    const { action } = body;
+
     // 1. Buat Topik / Mata Pelajaran Baru
     if (action === 'CREATE_MAPEL' || action === 'CREATE_TOPIK' || action === 'CREATE_BANK_SOAL') {
       const { kode, kodeBank, nama, tingkat, jurusan, durasiMenit, kkm, nilaiMinimal, nilaiMaksimal, guruPengampuId, status } = body;
@@ -399,9 +421,21 @@ export async function POST(request: NextRequest) {
 
       let targetMapelId = mataPelajaranId || topikId || bankSoalId;
 
-      // Resolusi otomatis Topik berdasarkan kodeTopik atau namaTopik jika AI Agent belum memegang cuid mataPelajaranId
-      if (!targetMapelId && (kodeTopik || namaTopik)) {
-        const cleanKode = kodeTopik ? String(kodeTopik).trim().toUpperCase() : undefined;
+      // Pastikan jika targetMapelId diisi, benar-benar ada sebagai ID di DB; jika tidak (misal AI mengirim kodeTopik di field mataPelajaranId), resolusi via kode/nama!
+      if (targetMapelId) {
+        const byId = await prisma.mataPelajaran.findFirst({
+          where: { id: String(targetMapelId), status: { not: 'TERHAPUS' } },
+          select: { id: true },
+        });
+        if (!byId) {
+          targetMapelId = undefined;
+        }
+      }
+
+      // Resolusi otomatis Topik berdasarkan kodeTopik / namaTopik jika AI Agent belum memegang cuid mataPelajaranId
+      const fallbackKode = kodeTopik || mataPelajaranId || topikId || bankSoalId;
+      if (!targetMapelId && (fallbackKode || namaTopik)) {
+        const cleanKode = fallbackKode ? String(fallbackKode).trim().toUpperCase() : undefined;
         const cleanNama = namaTopik ? String(namaTopik).trim() : undefined;
 
         const existingMapel = await prisma.mataPelajaran.findFirst({
@@ -528,6 +562,8 @@ export async function POST(request: NextRequest) {
             tipeSoal: tipe as TipeSoal,
             pertanyaan,
             bobot,
+            mediaGambar: item.mediaGambar || null,
+            mediaAudio: item.mediaAudio || null,
             kunciJawabanTeks: kunciTeks,
             matchingData: rawMatching,
             opsiJawaban: {

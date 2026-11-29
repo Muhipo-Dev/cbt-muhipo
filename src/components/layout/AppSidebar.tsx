@@ -62,19 +62,19 @@ export function AppSidebar({
       {/* Backdrop for Mobile */}
       {isOpen && (
         <div
-          className="print:hidden fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-40 lg:hidden transition-opacity"
+          className="print:hidden fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-40 lg:hidden transition-opacity overscroll-contain"
           onClick={onClose}
         />
       )}
 
       {/* Sidebar Frame CBT Theme */}
       <aside
-        className={`print:hidden w-64 bg-slate-900/95 dark:bg-slate-950/95 border-r border-slate-800 dark:border-white/10 text-slate-200 backdrop-blur-2xl flex flex-col fixed inset-y-0 z-50 transition-transform duration-300 ease-in-out lg:translate-x-0 shadow-2xl ${
+        className={`print:hidden w-64 max-w-[85vw] bg-slate-900/95 dark:bg-slate-950/95 border-r border-slate-800 dark:border-white/10 text-slate-200 backdrop-blur-2xl flex flex-col fixed inset-y-0 left-0 z-50 transition-transform duration-300 ease-in-out lg:translate-x-0 shadow-2xl overscroll-contain ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         {/* Sidebar Header: Jam Server Real-Time */}
-        <div className="h-12 sm:h-13 flex items-center justify-between px-3 bg-slate-950/80 border-b border-slate-800/80 backdrop-blur-md shrink-0">
+        <div className="min-h-[52px] sm:h-13 flex items-center justify-between px-3 pt-[max(0.25rem,env(safe-area-inset-top,0px))] bg-slate-950/80 border-b border-slate-800/80 backdrop-blur-md shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <div className="p-1 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-400 shadow-inner flex items-center justify-center shrink-0">
               <Clock className="w-3.5 h-3.5 animate-pulse" />
@@ -97,14 +97,15 @@ export function AppSidebar({
           <button
             type="button"
             onClick={onClose}
-            className="lg:hidden p-1 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+            aria-label="Tutup Menu Navigasi"
+            className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-300 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer touch-manipulation active:scale-95"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Sidebar Menu Items with Accordions */}
-        <div className="flex-1 overflow-y-auto py-1.5 px-1.5 space-y-0.5 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto overscroll-contain py-1.5 pb-[max(1rem,env(safe-area-inset-bottom,0px))] px-1.5 space-y-0.5 custom-scrollbar">
           {items.map((item) => {
             const Icon = item.icon
             const hasSub = !!item.subItems && item.subItems.length > 0

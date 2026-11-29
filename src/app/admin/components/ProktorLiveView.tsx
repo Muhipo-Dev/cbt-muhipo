@@ -231,14 +231,14 @@ export function ProktorLiveView({
   const pesertaList: any[] = proktorData?.pesertaList || []
   const aiProctor = proktorData?.aiProctor || null
 
-  // Auto-refresh interval (4 detik)
+  // Auto-refresh interval (8 detik agar 10 perangkat admin monitoring tetap ringan & real-time)
   useEffect(() => {
     if (!isLiveAutoRefresh) return
 
     const timer = setInterval(() => {
       onRefresh()
       setLastRefreshedTime(new Date())
-    }, 4000)
+    }, 8000)
 
     return () => clearInterval(timer)
   }, [isLiveAutoRefresh, onRefresh])

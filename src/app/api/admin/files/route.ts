@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
+import { recordAdminAuditLog } from '@/lib/admin-audit';
 import fs from 'fs';
 import path from 'path';
 import { compressImageBuffer, MAX_MEDIA_FILE_SIZE } from '@/lib/mediaCompression';
@@ -29,7 +30,7 @@ export async function GET(request: NextRequest) {
         const filePath = path.join(UPLOAD_DIR, name);
         const stats = fs.statSync(filePath);
         const ext = path.extname(name).toLowerCase();
-        
+
         let type: 'image' | 'audio' | 'video' | 'doc' | 'other' = 'other';
         if (['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'].includes(ext)) {
           type = 'image';
@@ -63,6 +64,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
+const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+  '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg',
+  '.mp3', '.wav', '.ogg', '.m4a', '.aac',
+  '.mp4', '.webm',
+  '.pdf', '.doc', '.docx', '.xls', '.xlsx',
+]);
+
 export async function POST(request: NextRequest) {
   try {
     const user = await getSessionUser();
@@ -95,15 +103,32 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(
           {
             success: false,
-            message: `Ukuran file "${file.name}" (${(file.size / (1024 * 1024)).toFixed(1)} MB) melebihi batas maksimal 300 MB.`,
+            message: `Ukuran file "${file.name}" (${(file.size / (1024 * 1024)).toFixed(1)} MB) melebihi batas maksimal 200 MB.`,
           },
           { status: 400 }
         );
       }
 
       let buffer = Buffer.from(await file.arrayBuffer());
-      const originalExt = path.extname(file.name).toLowerCase();
-      const rawBaseName = path.basename(file.name, originalExt).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const rawExt = path.extname(file.name || '');
+      let originalExt = rawExt.toLowerCase();
+      if (!originalExt && file.type) {
+        if (file.type === 'image/png') originalExt = '.png';
+        else if (file.type === 'image/jpeg' || file.type === 'image/jpg') originalExt = '.jpg';
+        else if (file.type === 'image/webp') originalExt = '.webp';
+        else if (file.type === 'image/gif') originalExt = '.gif';
+        else if (file.type === 'image/svg+xml') originalExt = '.svg';
+      }
+      const rawBaseName = (path.basename(file.name || 'upload', rawExt) || 'upload').replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (!originalExt || !ALLOWED_UPLOAD_EXTENSIONS.has(originalExt)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Tipe file "${originalExt || 'tidak dikenal'}" tidak diizinkan demi keamanan sistem. Gunakan gambar, audio, video, atau dokumen (PDF/Word/Excel).`,
+          },
+          { status: 400 }
+        );
+      }
       const timestamp = Date.now();
 
       let type: 'image' | 'audio' | 'video' | 'doc' | 'other' = 'other';
@@ -146,6 +171,14 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    await recordAdminAuditLog({
+      user,
+      action: 'UPLOAD_MEDIA_FILE',
+      preContext: {
+        targetLabel: savedFiles.map((f) => `"${f.name}"`).slice(0, 5).join(', '),
+      },
+    });
+
     return NextResponse.json({
       success: true,
       message: `Berhasil mengunggah ${savedFiles.length} file!`,
@@ -183,6 +216,13 @@ export async function DELETE(request: NextRequest) {
 
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
+      await recordAdminAuditLog({
+        user,
+        action: 'DELETE_MEDIA_FILE',
+        preContext: {
+          targetLabel: `"${safeFileName}"`,
+        },
+      });
       return NextResponse.json({
         success: true,
         message: `File ${safeFileName} berhasil dihapus.`,

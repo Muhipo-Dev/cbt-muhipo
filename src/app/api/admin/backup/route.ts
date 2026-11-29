@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { recordAdminAuditLog } from '@/lib/admin-audit';
 
 // GET: Download Full Database Snapshot JSON or Rekap Nilai
 export async function GET(request: NextRequest) {
@@ -19,11 +20,32 @@ export async function GET(request: NextRequest) {
     const ujianIdParam = searchParams.get('ujianId');
     const dateStr = new Date().toISOString().slice(0, 10);
 
+    // Full Database Snapshot hanya boleh diakses oleh SUPERADMIN / ADMIN!
+    if (type === 'full' && !['SUPERADMIN', 'ADMIN'].includes(user.role)) {
+      return NextResponse.json(
+        { success: false, message: 'Forbidden: Hanya Superadmin / Admin yang berhak mengunduh Full Database Backup.' },
+        { status: 403 }
+      );
+    }
+
     // 1. BACKUP MASTER SOAL & TOPIK MODUL (JSON)
     if (type === 'soal_topik') {
       const whereClause: any = {
         status: { not: 'TERHAPUS' },
       };
+
+      // GURU hanya boleh mengekspor topik/soal yang ia buat atau ampu (anti kebocoran bank soal mapel lain!)
+      if (user.role === 'GURU') {
+        whereClause.OR = [
+          { pembuatId: user.userId },
+          { gurus: { some: { guruId: user.userId } } },
+        ];
+      } else if (user.role === 'PROKTOR') {
+        return NextResponse.json(
+          { success: false, message: 'Forbidden: Proktor tidak berhak mengekspor bank soal.' },
+          { status: 403 }
+        );
+      }
 
       if (topikId) {
         whereClause.id = topikId;
@@ -360,11 +382,33 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const user = await getSessionUser();
-    if (!user || !['SUPERADMIN', 'ADMIN', 'GURU', 'PROKTOR'].includes(user.role)) {
-      return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
+    if (!user || !['SUPERADMIN', 'ADMIN'].includes(user.role)) {
+      return NextResponse.json(
+        { success: false, message: 'Forbidden: Hanya Superadmin / Admin yang berhak melakukan restore atau reset database.' },
+        { status: user ? 403 : 401 }
+      );
     }
 
     const body = await request.json();
+    const { action } = body;
+
+    const response = await handleBackupPostAction(user, body);
+    if (response.status === 200 && action) {
+      await recordAdminAuditLog({
+        user,
+        action,
+        body,
+      });
+    }
+    return response;
+  } catch (error: any) {
+    console.error('Backup POST error:', error);
+    return NextResponse.json({ success: false, message: 'Gagal memproses pemeliharaan: ' + error.message }, { status: 500 });
+  }
+}
+
+async function handleBackupPostAction(user: any, body: any): Promise<NextResponse> {
+  try {
     const { action } = body;
 
     // 1. RESTORE FULL DATABASE FROM JSON BACKUP

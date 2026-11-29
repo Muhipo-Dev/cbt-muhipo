@@ -15,7 +15,8 @@ function getOptimizedDatabaseUrl(): string | undefined {
   try {
     const url = new URL(rawUrl);
     if (!url.searchParams.has('connection_limit')) {
-      url.searchParams.set('connection_limit', process.env.PRISMA_CONNECTION_LIMIT || '100');
+      // Aman di bawah default PostgreSQL max_connections=100 (menyisakan slot untuk admin/backup/superuser)
+      url.searchParams.set('connection_limit', process.env.PRISMA_CONNECTION_LIMIT || '60');
     }
     if (!url.searchParams.has('pool_timeout')) {
       url.searchParams.set('pool_timeout', process.env.PRISMA_POOL_TIMEOUT || '30');

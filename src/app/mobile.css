@@ -47,28 +47,46 @@
     --cbt-mobile-bg: #020617;
   }
 
-  /* Prevent horizontal overflow & optimize 1-finger scroll (all directions) + pinch-zoom */
+  /* Prevent horizontal overflow & optimize 1-finger scroll (all directions) + 2-finger pinch-zoom
+     Menggunakan overflow-x: clip + overflow-y: visible agar native viewport scroll tidak terpecah */
   html {
     overflow-x: hidden;
-    overflow-y: auto;
-    height: 100%;
-    touch-action: pan-y pinch-zoom;
+    overflow-x: clip;
+    overflow-y: visible;
+    min-height: 100%;
+    height: auto !important;
+    touch-action: manipulation !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
     -webkit-text-size-adjust: 100%;
-    -webkit-overflow-scrolling: touch;
+    text-size-adjust: 100%;
+    -webkit-overflow-scrolling: touch !important;
   }
 
   body {
-    overflow-x: hidden;
-    overflow-y: visible;
-    height: auto;
-    touch-action: pan-y pinch-zoom;
+    overflow: visible;
+    min-height: 100vh;
+    min-height: 100dvh;
+    height: auto !important;
+    touch-action: manipulation !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
     -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-overflow-scrolling: touch !important;
     background-color: var(--cbt-mobile-bg);
+  }
+
+  @supports (overflow-x: clip) {
+    body {
+      overflow-x: clip;
+      overflow-y: visible;
+    }
   }
 
   /* Universal Touch Target Protection (Apple HIG 44pt / Material 48dp) */
   button, 
   [role="button"], 
+  [role="radio"],
+  [role="checkbox"],
   input[type="button"], 
   input[type="submit"], 
   .mobile-touchable {
@@ -83,7 +101,8 @@
   select,
   textarea {
     font-size: 16px !important;
-    touch-action: auto !important;
+    touch-action: manipulation !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
     border-radius: 0.5rem;
     border-width: 1.5px;
     border-color: var(--border);
@@ -97,27 +116,78 @@
     opacity: 0.85;
   }
 
-  /* Smooth 1-finger scrolling (up/down/left/right) & pinch-zoom on mobile containers */
+  /* Smooth 1-finger scrolling (up/down/left/right) & 2-finger pinch-zoom on mobile containers */
   main,
   [data-slot="main-container"],
   .overflow-y-auto,
+  .overflow-x-auto,
   .custom-scrollbar {
     -webkit-overflow-scrolling: touch !important;
-    touch-action: pan-y pinch-zoom !important;
+    touch-action: manipulation !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
   }
 
-  /* Pinch-to-zoom & 1-finger pan for images, diagrams, and math formulas */
-  img,
-  svg,
-  .katex-display,
-  .katex {
-    touch-action: pan-y pinch-zoom !important;
+  /* Pinch-to-zoom & 1-finger pan for images, diagrams, and math formulas (kecualikan Lightbox ImageZoomModal agar tidak bentrok) */
+  img:not(#cbt-image-zoom-lightbox img),
+  svg:not(#cbt-image-zoom-lightbox svg),
+  .katex,
+  .katex-display {
+    touch-action: manipulation !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
   }
 
-  /* Interactive touch press state */
+  /* Khusus Orientasi Portrait Ponsel: Selaraskan scroll 1 jari & zoom 2 jari di semua halaman
+     (Siswa/Ujian, Admin, Guru, Proktor, Sidebar, Modal, Tabel, & Editor Soal) */
+  @media (orientation: portrait) {
+    html {
+      overflow-x: hidden !important;
+      overflow-x: clip !important;
+      overflow-y: visible !important;
+      height: auto !important;
+    }
+
+    body {
+      overflow: visible !important;
+      height: auto !important;
+    }
+
+    @supports (overflow-x: clip) {
+      body {
+        overflow-x: clip !important;
+        overflow-y: visible !important;
+      }
+    }
+
+    html,
+    body,
+    #cbt-exam-root,
+    #cbt-question-zoom-stage,
+    #cbt-question-zoom-surface,
+    #cbt-admin-root,
+    #cbt-admin-main,
+    aside,
+    [contenteditable="true"],
+    .prose,
+    .prose *:not(#cbt-image-zoom-lightbox):not(#cbt-image-zoom-lightbox *) {
+      touch-action: manipulation !important;
+      touch-action: pan-x pan-y pinch-zoom !important;
+    }
+
+    #cbt-exam-root button,
+    #cbt-exam-root [role="button"],
+    #cbt-exam-root [role="radio"],
+    #cbt-exam-root [role="checkbox"],
+    #cbt-exam-root a,
+    #cbt-admin-root button,
+    #cbt-admin-root [role="button"],
+    #cbt-admin-root a {
+      touch-action: manipulation !important;
+    }
+  }
+
+  /* Interactive touch press state (hanya pada tombol/kontrol interaktif, bukan div card lebar agar scroll 1 jari mulus) */
   button:active,
-  [role="button"]:active,
-  .cursor-pointer:active {
+  [role="button"]:active {
     opacity: 0.88;
     transform: scale(0.98);
     transition: transform 0.08s ease, opacity 0.08s ease;

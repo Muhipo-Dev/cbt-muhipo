@@ -93,7 +93,7 @@ export default function WaitingRoomProvider({ children }: { children: React.Reac
     return () => clearInterval(tipInterval);
   }, []);
 
-  // Polling Status Waiting Room
+  // Polling Status Waiting Room (Adaptif: 3 detik saat QUEUED, 60 detik keepalive saat sudah ADMITTED agar hemat 95% beban server untuk 800+ perangkat)
   useEffect(() => {
     let token = "";
     try {
@@ -102,9 +102,11 @@ export default function WaitingRoomProvider({ children }: { children: React.Reac
       // ignore
     }
 
-    let intervalId: NodeJS.Timeout;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let isCancelled = false;
 
     const checkStatus = async () => {
+      let nextDelayMs = 60000;
       try {
         const res = await fetch(`/api/waiting-room/status?token=${encodeURIComponent(token)}`);
         
@@ -119,27 +121,37 @@ export default function WaitingRoomProvider({ children }: { children: React.Reac
             }
             token = data.token;
           }
-          setQueueState(data);
+          if (!isCancelled) {
+            setQueueState(data);
+          }
+          // Jika sedang antre (QUEUED), cek cepat tiap 3 detik; jika sudah ADMITTED, cukup keepalive tiap 60 detik
+          nextDelayMs = data.status === "QUEUED" ? 3000 : 60000;
         }
       } catch {
         // Fallback default admitted jika terjadi kendala jaringan lokal
-        setQueueState({
-          token,
-          status: "ADMITTED",
-          position: 0,
-          totalWaiting: 0,
-          estimatedWaitSeconds: 0,
-        });
+        if (!isCancelled) {
+          setQueueState({
+            token,
+            status: "ADMITTED",
+            position: 0,
+            totalWaiting: 0,
+            estimatedWaitSeconds: 0,
+          });
+        }
+        nextDelayMs = 30000;
+      }
+
+      if (!isCancelled) {
+        timeoutId = setTimeout(checkStatus, nextDelayMs);
       }
     };
 
     checkStatus();
 
-    intervalId = setInterval(() => {
-      checkStatus();
-    }, 2500);
-
-    return () => clearInterval(intervalId);
+    return () => {
+      isCancelled = true;
+      if (timeoutId) clearTimeout(timeoutId);
+    };
   }, []);
 
   // Global Fetch Interceptor untuk menangkap status 429 Waiting Room

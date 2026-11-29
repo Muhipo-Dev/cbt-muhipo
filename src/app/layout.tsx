@@ -46,7 +46,7 @@ export default function RootLayout({
     <html
       lang="id"
       suppressHydrationWarning
-      className="h-full antialiased"
+      className="min-h-full antialiased"
     >
       <head>
         <meta httpEquiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
@@ -92,7 +92,7 @@ export default function RootLayout({
             __html: `
               (function() {
                 try {
-                  var CBT_BUILD_VERSION = 'cbt-ai-math-engine-v4.3';
+                  var CBT_BUILD_VERSION = 'cbt-ai-math-engine-v4.4';
                   var cachedVer = localStorage.getItem('cbt_client_cache_ver');
                   if (cachedVer !== CBT_BUILD_VERSION) {
                     if ('caches' in window && window.caches && typeof caches.keys === 'function') {
@@ -113,7 +113,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="min-h-full flex flex-col antialiased font-sans bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <body className="min-h-screen min-h-[100dvh] flex flex-col antialiased font-sans bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
         <ThemeProvider
           attribute="class"
           defaultTheme="light"

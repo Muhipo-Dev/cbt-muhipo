@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { recordAdminAuditLog } from '@/lib/admin-audit';
 import { runAIEssayEvaluation, runAIMathIsianMatch } from '@/lib/pythonBridge';
 import {
   matchIsianSingkat,
@@ -67,7 +68,13 @@ export async function GET(request: NextRequest) {
           where: { ujianId: activeUjianId },
           include: {
             siswa: {
-              include: { kelas: true },
+              select: {
+                id: true,
+                name: true,
+                username: true,
+                nomorPeserta: true,
+                kelas: { select: { id: true, nama: true } },
+              },
             },
             jawabanPeserta: {
               include: {
@@ -231,42 +238,52 @@ export async function POST(request: NextRequest) {
           modePenilaian: (p.ujian as any).modePenilaian,
         });
 
-        for (const item of summary.updates) {
-          if (item.jawabanId) {
-            await prisma.jawabanPeserta.update({
-              where: { id: item.jawabanId },
-              data: {
-                isBenar: item.isBenar,
-                skor: item.skor,
-                ...(item.catatanKoreksi !== undefined ? { catatanKoreksi: item.catatanKoreksi } : {}),
-              },
-            });
-          } else {
-            await prisma.jawabanPeserta.create({
-              data: {
+        const gradeTxOps: any[] = summary.updates.map((item) =>
+          prisma.jawabanPeserta.upsert({
+            where: {
+              pesertaUjianId_soalId: {
                 pesertaUjianId: p.id,
                 soalId: item.soalId,
-                jawabanDipilih: item.jawabanDipilih || '',
-                raguRagu: false,
-                isBenar: item.isBenar,
-                skor: item.skor,
-                catatanKoreksi: item.catatanKoreksi ?? null,
               },
-            });
-          }
-        }
+            },
+            update: {
+              isBenar: item.isBenar,
+              skor: item.skor,
+              ...(item.catatanKoreksi !== undefined ? { catatanKoreksi: item.catatanKoreksi } : {}),
+            },
+            create: {
+              pesertaUjianId: p.id,
+              soalId: item.soalId,
+              jawabanDipilih: item.jawabanDipilih || '',
+              raguRagu: false,
+              isBenar: item.isBenar,
+              skor: item.skor,
+              catatanKoreksi: item.catatanKoreksi ?? null,
+            },
+          })
+        );
 
-        await prisma.pesertaUjian.update({
-          where: { id: p.id },
-          data: {
-            nilaiPG: summary.nilaiPG,
-            nilaiEsai: summary.nilaiEsai,
-            nilaiTotal: summary.nilaiTotal,
-            isKoreksiSelesai: summary.isKoreksiSelesai,
-          },
-        });
+        gradeTxOps.push(
+          prisma.pesertaUjian.update({
+            where: { id: p.id },
+            data: {
+              nilaiPG: summary.nilaiPG,
+              nilaiEsai: summary.nilaiEsai,
+              nilaiTotal: summary.nilaiTotal,
+              isKoreksiSelesai: summary.isKoreksiSelesai,
+            },
+          })
+        );
+
+        await prisma.$transaction(gradeTxOps);
         gradedCount++;
       }
+
+      await recordAdminAuditLog({
+        user,
+        action: 'AUTO_EVALUATE_ALL',
+        extraDetail: `menjalankan evaluasi koreksi otomatis esai/isian singkat pada ${gradedCount} peserta.`,
+      });
 
       return NextResponse.json({
         success: true,
@@ -315,6 +332,7 @@ export async function POST(request: NextRequest) {
           nilaiMaksimal: mapel.nilaiMaksimal,
           nilaiMinimal: mapel.nilaiMinimal,
           preserveManualEssayScores: true,
+          modePenilaian: (targetPeserta.ujian as any).modePenilaian,
         });
 
         await prisma.pesertaUjian.update({
@@ -328,6 +346,12 @@ export async function POST(request: NextRequest) {
         });
       }
     }
+
+    await recordAdminAuditLog({
+      user,
+      action: 'SAVE_KOREKSI_ESAI',
+      extraDetail: `menyimpan skor koreksi manual esai/isian singkat (skor: ${Math.max(0, Number(skor) || 0)}).`,
+    });
 
     return NextResponse.json({ success: true, message: 'Nilai koreksi tulisan berhasil disimpan' });
   } catch (error: any) {

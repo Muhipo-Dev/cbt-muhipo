@@ -1,6 +1,6 @@
-# CBT v2 SMA Muhipo — Panduan & Protokol Otomasi AI Agent (ChatGPT Task / Operator & Gemini Task)
+# CBT v2 SMA Muhipo — Panduan & Protokol Otomasi AI Agent (ChatGPT Task / Operator, Gemini Task & Claude)
 
-Dokumen resmi ini (`llms.txt`) disediakan agar agen AI otonom (seperti **ChatGPT Tasks / Operator**, **Gemini Tasks / Computer Use**, maupun agen otomasi browser/API) yang diberi mandat oleh pengguna untuk mengakses sistem sebagai **Administrator / Guru / Proktor** dapat memahami struktur UI, aturan rumus matematika KaTeX, jenis soal, penjadwalan tes, dan endpoint API CBT Muhipo secara akurat 100%.
+Dokumen resmi ini (`llms.txt`) disediakan agar agen AI otonom (seperti **ChatGPT Tasks / Operator**, **Gemini Tasks / Computer Use**, maupun **Claude Computer Use / Claude in Chrome / MCP**) yang diberi mandat oleh pengguna untuk mengakses sistem sebagai **Administrator / Guru / Proktor** dapat memahami struktur UI, aturan rumus matematika KaTeX, jenis soal, penjadwalan tes, dan endpoint API CBT Muhipo secara akurat 100%.
 
 ---
 
@@ -122,10 +122,20 @@ Sistem CBT Muhipo menjamin kesamaan 100% antara input Admin dan tampilan peserta
 
 ---
 
-## 5. Aturan Pembuatan Jadwal Tes Ujian (`/admin?tab=tes_tambah` atau `POST /api/admin`)
-Saat menjadwalkan tes ujian (`action: "CREATE_UJIAN"`):
+## 5. Aturan Pembuatan & Edit Jadwal Tes Ujian (`/admin?tab=tes_tambah`, `/admin?tab=tes_daftar`, atau `POST /api/admin`)
+Saat menjadwalkan atau mengubah tes ujian (`action: "CREATE_UJIAN"` / `"UPDATE_UJIAN"`):
 - Wajib memilih `mataPelajaranId` (Topik) dan minimal 1 `kelasIds` (array ID Kelas/Group peserta).
 - **Validasi Logika Waktu**: Selisih antara `waktuSelesai` dan `waktuMulai` (dalam menit) **WAJIB >= `durasiMenit`**. Contoh: jika `durasiMenit: 90`, maka `waktuSelesai` minimal 90 menit setelah `waktuMulai`.
+- **Validasi Logika Kuota Soal & Minimal Wajib Dijawab (WAJIB DIPATUHI)**:
+  - `minSoal` (`#tes-min-soal`) **WAJIB <=** `maxSoal` (`#tes-max-soal`).
+  - `minJawaban` (`#tes-min-jawaban`, "Min. Wajib Dijawab") **WAJIB <= kuota soal yang ditampilkan**:
+    - `minJawaban <= maxSoal` (jika `maxSoal` diisi),
+    - `minJawaban <= minSoal` (jika `minSoal` diisi, karena siswa bisa menerima hanya `minSoal` soal),
+    - `minJawaban <= jumlahSoalTopik` (jika topik sudah memiliki soal).
+  - Jangan pernah mengisi `minJawaban` lebih tinggi dari `maxSoal` atau `minSoal` (atau `0` jika ingin bebas submit: kosongkan saja / kirim `null`).
+- **Selektor DOM Data Tes (`/admin?tab=tes_tambah` & `/admin?tab=tes_daftar`)**:
+  - Tambah Tes: `#select-tes-topik`, `#input-tes-judul`, `#input-tes-durasi`, `#input-tes-waktu-mulai`, `#input-tes-waktu-selesai`, `#tes-min-soal`, `#tes-max-soal`, `#tes-min-jawaban`, `#select-tes-mode-penilaian`, `[data-ai-kelas-id]`, `#btn-simpan-tes`.
+  - Daftar Tes: tombol baris `[data-ai-action="edit-ujian"]`, `[data-ai-action="archive-ujian"]`, `[data-ai-action="delete-ujian"]`, serta input modal edit `#edit-tes-min-soal`, `#edit-tes-max-soal`, `#edit-tes-min-jawaban`, `#btn-simpan-edit-tes`.
 - `lockBrowser: true` (default) mengaktifkan fitur **Anti-Cheat Kiosk Layar Penuh** di perangkat peserta (blokir copy/paste/select, peringatan keluar fullscreen maksimal 10x pelanggaran, dan keluar layar penuh otomatis setelah peserta menyelesaikan seluruh soal).
 
 ---

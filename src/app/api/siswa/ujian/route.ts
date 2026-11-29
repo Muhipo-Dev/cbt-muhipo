@@ -3,6 +3,61 @@ import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getCalibratedServerNow, computeAccurateExamRemainingSeconds } from '@/lib/exam-time';
 
+async function fetchActiveUjianCatalogFromDb() {
+  return prisma.ujian.findMany({
+    where: {
+      status: { notIn: ['DRAFT'] },
+      mataPelajaran: { status: { not: 'TERHAPUS' } },
+    },
+    include: {
+      mataPelajaran: {
+        include: {
+          modul: { select: { id: true, nama: true } },
+          gurus: {
+            include: { guru: { select: { id: true, name: true } } },
+          },
+          pembuat: { select: { id: true, name: true, role: true } },
+          _count: {
+            select: { soalList: true },
+          },
+          soalList: {
+            select: { id: true, tipeSoal: true },
+          },
+        },
+      },
+      ujianKelas: {
+        include: { kelas: { select: { id: true, nama: true } } },
+      },
+    },
+    orderBy: [{ waktuMulai: 'asc' }, { createdAt: 'desc' }],
+  });
+}
+
+type ActiveUjianCatalogItem = Awaited<ReturnType<typeof fetchActiveUjianCatalogFromDb>>[number];
+
+// Cache 10 detik katalog ujian aktif (read-only) agar ratusan siswa multi-topik yang membuka dashboard
+// secara bersamaan berbagi 1 query katalog DB, lalu difilter per kelasId di memori.
+const UJIAN_CATALOG_CACHE_TTL_MS = 10_000;
+const globalCatalogCache = globalThis as unknown as {
+  __cbtActiveUjianCatalogCache?: { items: ActiveUjianCatalogItem[]; expiresAt: number };
+};
+
+async function getCachedActiveUjianCatalog(): Promise<ActiveUjianCatalogItem[]> {
+  const nowMs = Date.now();
+  const cached = globalCatalogCache.__cbtActiveUjianCatalogCache;
+  if (cached && cached.expiresAt > nowMs) {
+    return cached.items;
+  }
+
+  const items = await fetchActiveUjianCatalogFromDb();
+
+  globalCatalogCache.__cbtActiveUjianCatalogCache = {
+    items,
+    expiresAt: nowMs + UJIAN_CATALOG_CACHE_TTL_MS,
+  };
+  return items;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const user = await getSessionUser();
@@ -25,41 +80,18 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, message: 'User tidak ditemukan' }, { status: 404 });
     }
 
-    // 1. Ambil seluruh ujian yang ditargetkan untuk kelas siswa ini atau terbuka untuk seluruh kelas
+    // 1. Ambil seluruh ujian yang ditargetkan untuk kelas siswa ini atau terbuka untuk seluruh kelas (dari cache katalog 10 detik)
     const userKelasId = dbUser.kelasId;
     const userKelasNama = dbUser.kelas?.nama;
 
-    const accessibleUjianList = await prisma.ujian.findMany({
-      where: {
-        status: { notIn: ['DRAFT'] },
-        mataPelajaran: { status: { not: 'TERHAPUS' } },
-        OR: [
-          { ujianKelas: { none: {} } },
-          ...(userKelasId ? [{ ujianKelas: { some: { kelasId: userKelasId } } }] : []),
-          ...(userKelasNama ? [{ ujianKelas: { some: { kelas: { nama: userKelasNama } } } }] : []),
-        ],
-      },
-      include: {
-        mataPelajaran: {
-          include: {
-            modul: { select: { id: true, nama: true } },
-            gurus: {
-              include: { guru: { select: { id: true, name: true } } },
-            },
-            pembuat: { select: { id: true, name: true, role: true } },
-            _count: {
-              select: { soalList: true },
-            },
-            soalList: {
-              select: { id: true, tipeSoal: true },
-            },
-          },
-        },
-        ujianKelas: {
-          include: { kelas: { select: { id: true, nama: true } } },
-        },
-      },
-      orderBy: [{ waktuMulai: 'asc' }, { createdAt: 'desc' }],
+    const allPublishedUjianList = await getCachedActiveUjianCatalog();
+    const accessibleUjianList = allPublishedUjianList.filter((u: any) => {
+      if (!u.ujianKelas || u.ujianKelas.length === 0) return true;
+      return u.ujianKelas.some(
+        (uk: any) =>
+          (userKelasId && uk.kelasId === userKelasId) ||
+          (userKelasNama && uk.kelas?.nama === userKelasNama)
+      );
     });
 
     // 2. Ambil seluruh record PesertaUjian milik siswa ini
@@ -151,9 +183,9 @@ export async function GET(request: NextRequest) {
         waktuSelesai: u.waktuSelesai,
         statusUjian: u.status,
         statusPeserta,
-        nilaiPG: p?.nilaiPG != null ? Number(Number(p.nilaiPG).toFixed(2)) : null,
-        nilaiEsai: p?.nilaiEsai != null ? Number(Number(p.nilaiEsai).toFixed(2)) : null,
-        nilaiTotal: p?.nilaiTotal != null ? Number(Number(p.nilaiTotal).toFixed(2)) : null,
+        nilaiPG: u.tampilkanHasil && p?.nilaiPG != null ? Number(Number(p.nilaiPG).toFixed(2)) : null,
+        nilaiEsai: u.tampilkanHasil && p?.nilaiEsai != null ? Number(Number(p.nilaiEsai).toFixed(2)) : null,
+        nilaiTotal: u.tampilkanHasil && p?.nilaiTotal != null ? Number(Number(p.nilaiTotal).toFixed(2)) : null,
         isKoreksiSelesai: p?.isKoreksiSelesai ?? false,
         tampilkanHasil: u.tampilkanHasil,
         sisaDetik: realSisaDetik,

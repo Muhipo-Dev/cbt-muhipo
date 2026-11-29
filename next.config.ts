@@ -25,7 +25,9 @@ const nextConfig: NextConfig = {
     '*.trycloudflare.com',
   ],
   experimental: {
+    proxyClientMaxBodySize: '200mb',
     serverActions: {
+      bodySizeLimit: '200mb',
       allowedOrigins: [
         '*',
         '*.razagopo.my.id',
@@ -36,20 +38,17 @@ const nextConfig: NextConfig = {
       ],
     },
   },
-  // Izinkan akses host eksternal / tunnel
+  // Header keamanan OWASP ketat (tanpa wildcard CORS Access-Control-Allow-Origin: *)
   async headers() {
     return [
       {
         source: '/:path*',
         headers: [
-          { key: 'Access-Control-Allow-Credentials', value: 'true' },
-          { key: 'Access-Control-Allow-Origin', value: '*' },
-          { key: 'Access-Control-Allow-Methods', value: 'GET,DELETE,PATCH,POST,PUT,OPTIONS' },
-          {
-            key: 'Access-Control-Allow-Headers',
-            value:
-              'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization',
-          },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'X-DNS-Prefetch-Control', value: 'off' },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
         ],
       },
     ];

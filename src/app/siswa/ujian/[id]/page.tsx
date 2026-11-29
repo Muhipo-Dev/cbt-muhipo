@@ -12,6 +12,9 @@ import {
   CheckCircle2,
   AlertTriangle,
   Volume2,
+  VolumeX,
+  Square,
+  Headphones,
   Maximize2,
   Minimize2,
   Grid,
@@ -41,6 +44,11 @@ import {
   isMobileSplitScreenDetected,
 } from '@/lib/cbt-security';
 import { SecurityLockModal } from '@/components/SecurityLockModal';
+import {
+  cbtIndonesianTTS,
+  buildSoalSpeechText,
+  TtsRateOption,
+} from '@/lib/cbt-tts';
 import {
   saveAnswerToIndexedDB,
   markAnswersAsSynced,
@@ -134,7 +142,21 @@ export default function LembarUjianPage({
   // Kiosk 2-Finger Pinch-to-Zoom ("Cubit Layar") State — memastikan cubit layar & zoom tetap berfungsi 100%
   // meskipun Chromium Fullscreen API mengunci visualViewport.scale bawaan browser di mode layar penuh!
   const [examZoomScale, setExamZoomScale] = useState<number>(1);
+  const examZoomScaleRef = useRef<number>(1);
+  examZoomScaleRef.current = examZoomScale;
   const questionStageRef = useRef<HTMLDivElement | null>(null);
+  const questionHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const [srAnnouncement, setSrAnnouncement] = useState<string>('');
+
+  // Mode Text-to-Speech (TTS) Bahasa Indonesia (Opt-in agar tidak bentrok dengan Windows Narrator / NVDA)
+  const [ttsSupported, setTtsSupported] = useState(false);
+  const [ttsModeEnabled, setTtsModeEnabled] = useState(false);
+  const [ttsAutoRead, setTtsAutoRead] = useState(true);
+  const [ttsRate, setTtsRate] = useState<TtsRateOption>(1.0);
+  const [isTtsSpeaking, setIsTtsSpeaking] = useState(false);
+  const ttsModeEnabledRef = useRef(false);
+  const ttsRateRef = useRef<TtsRateOption>(1.0);
+  const lastAutoReadIndexRef = useRef<number | null>(null);
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartScaleRef = useRef<number>(1);
   const isMultiTouchPinchingRef = useRef<boolean>(false);
@@ -165,15 +187,191 @@ export default function LembarUjianPage({
     ujianInfoRef.current = ujianInfo;
   }, [ujianInfo]);
 
-  // Simpan & pulihkan preferensi ukuran font peserta di localStorage
+  // Simpan & pulihkan preferensi ukuran font & Mode TTS Bahasa Indonesia peserta di localStorage
   useEffect(() => {
+    setTtsSupported(cbtIndonesianTTS.isSupported());
     try {
       const savedFont = localStorage.getItem('cbt_exam_font_scale') as FontScaleSize | null;
       if (savedFont && ['small', 'normal', 'large', 'xlarge'].includes(savedFont)) {
         setFontSize(savedFont);
       }
+      const savedTts = localStorage.getItem('cbt_exam_tts_enabled');
+      if (savedTts === 'true') {
+        setTtsModeEnabled(true);
+        ttsModeEnabledRef.current = true;
+      }
+      const savedAuto = localStorage.getItem('cbt_exam_tts_autoread');
+      if (savedAuto === 'false') {
+        setTtsAutoRead(false);
+      }
+      const savedRate = Number(localStorage.getItem('cbt_exam_tts_rate'));
+      if (savedRate === 0.8 || savedRate === 1.0 || savedRate === 1.25 || savedRate === 1.5) {
+        setTtsRate(savedRate);
+        ttsRateRef.current = savedRate;
+      }
     } catch {}
+    return () => {
+      cbtIndonesianTTS.stop();
+    };
   }, []);
+
+  useEffect(() => {
+    ttsModeEnabledRef.current = ttsModeEnabled;
+  }, [ttsModeEnabled]);
+
+  useEffect(() => {
+    ttsRateRef.current = ttsRate;
+  }, [ttsRate]);
+
+  const stopTts = useCallback(() => {
+    cbtIndonesianTTS.stop();
+    setIsTtsSpeaking(false);
+  }, []);
+
+  const speakCurrentQuestion = useCallback(
+    (mode: 'full' | 'question' | 'options' = 'full') => {
+      const soal = soalList[currentIndex];
+      if (!soal || !cbtIndonesianTTS.isSupported()) return;
+      // Jeda audio listening soal bila sedang diputar agar tidak bertumpuk dengan suara TTS
+      if (audioRef.current && !audioRef.current.paused) {
+        try {
+          audioRef.current.pause();
+        } catch {}
+      }
+      const j = jawabanMapRef.current[soal.id] || { jawabanDipilih: '', raguRagu: false };
+      const text = buildSoalSpeechText(
+        {
+          nomor: currentIndex + 1,
+          totalSoal: soalList.length,
+          tipeSoal: soal.tipeSoal,
+          pertanyaan: soal.pertanyaan,
+          hasGambar: Boolean(soal.mediaGambar),
+          hasAudio: Boolean(soal.mediaAudio),
+          opsiJawaban: soal.opsiJawaban,
+          matchingData: soal.matchingData,
+          jawabanDipilih: j.jawabanDipilih,
+          raguRagu: j.raguRagu,
+        },
+        mode
+      );
+      cbtIndonesianTTS.speak(text, ttsRateRef.current, {
+        onStart: () => setIsTtsSpeaking(true),
+        onEnd: () => setIsTtsSpeaking(false),
+        onError: () => setIsTtsSpeaking(false),
+      });
+    },
+    [soalList, currentIndex]
+  );
+
+  const speakRemainingTime = useCallback(() => {
+    if (!cbtIndonesianTTS.isSupported()) return;
+    const total = sisaDetikRef.current;
+    const jam = Math.floor(total / 3600);
+    const menit = Math.floor((total % 3600) / 60);
+    const detik = total % 60;
+    const parts: string[] = [];
+    if (jam > 0) parts.push(`${jam} jam`);
+    if (menit > 0) parts.push(`${menit} menit`);
+    if (detik > 0 || parts.length === 0) parts.push(`${detik} detik`);
+    cbtIndonesianTTS.speak(`Sisa waktu ujian Anda adalah ${parts.join(' ')}.`, ttsRateRef.current, {
+      onStart: () => setIsTtsSpeaking(true),
+      onEnd: () => setIsTtsSpeaking(false),
+      onError: () => setIsTtsSpeaking(false),
+    });
+  }, []);
+
+  const toggleTtsMode = useCallback(() => {
+    const next = !ttsModeEnabled;
+    setTtsModeEnabled(next);
+    ttsModeEnabledRef.current = next;
+    try {
+      localStorage.setItem('cbt_exam_tts_enabled', String(next));
+    } catch {}
+    if (!next) {
+      stopTts();
+      lastAutoReadIndexRef.current = null;
+      setSrAnnouncement('Mode suara Bahasa Indonesia dinonaktifkan.');
+    } else {
+      // Tandai nomor soal saat ini agar auto-read tidak langsung memotong pengumuman aktivasi Mode Suara
+      lastAutoReadIndexRef.current = currentIndex;
+      setSrAnnouncement('Mode suara Bahasa Indonesia aktif. Gunakan Alt B untuk membacakan soal dan Alt S untuk berhenti.');
+      cbtIndonesianTTS.speak(
+        'Mode suara Bahasa Indonesia aktif. Tekan Alt B untuk membacakan soal dan opsi, atau Alt S untuk menghentikan suara.',
+        ttsRateRef.current,
+        {
+          onStart: () => setIsTtsSpeaking(true),
+          onEnd: () => setIsTtsSpeaking(false),
+          onError: () => setIsTtsSpeaking(false),
+        }
+      );
+    }
+  }, [ttsModeEnabled, stopTts, currentIndex]);
+
+  const handleChangeTtsRate = useCallback((nextRate: TtsRateOption) => {
+    setTtsRate(nextRate);
+    ttsRateRef.current = nextRate;
+    try {
+      localStorage.setItem('cbt_exam_tts_rate', String(nextRate));
+    } catch {}
+    if (ttsModeEnabledRef.current) {
+      cbtIndonesianTTS.speak(`Kecepatan suara diatur ke ${nextRate} kali.`, nextRate, {
+        onStart: () => setIsTtsSpeaking(true),
+        onEnd: () => setIsTtsSpeaking(false),
+        onError: () => setIsTtsSpeaking(false),
+      });
+    }
+  }, []);
+
+  const toggleTtsAutoRead = useCallback(() => {
+    setTtsAutoRead((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('cbt_exam_tts_autoread', String(next));
+      } catch {}
+      setSrAnnouncement(next ? 'Baca otomatis saat pindah soal aktif.' : 'Baca otomatis saat pindah soal nonaktif.');
+      return next;
+    });
+  }, []);
+
+  // Auto-baca soal HANYA ketika nomor soal benar-benar berpindah (tidak terpicu ulang saat menutup modal/toggle)
+  useEffect(() => {
+    if (!ttsModeEnabled || !ttsAutoRead || loading || !isSecurityUnlocked || soalList.length === 0) return;
+    if (showSubmitModal || showNavGrid || systemNoticeModal) return;
+    if (lastAutoReadIndexRef.current === currentIndex) return;
+    lastAutoReadIndexRef.current = currentIndex;
+    const timer = setTimeout(() => {
+      speakCurrentQuestion('full');
+    }, 240);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [currentIndex, ttsModeEnabled, ttsAutoRead, loading, isSecurityUnlocked, soalList.length, showSubmitModal, showNavGrid, systemNoticeModal, speakCurrentQuestion]);
+
+  // Pintasan keyboard Mode TTS (Alt+B: Baca Soal, Alt+S: Stop, Alt+O: Baca Opsi, Alt+W: Baca Waktu)
+  // Nonaktif saat mengetik di kolom Isian/Esai agar tidak mengganggu pengetikan siswa
+  useEffect(() => {
+    if (!ttsModeEnabled || loading) return;
+    const onTtsShortcut = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if (isEditableExamInput(document.activeElement)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'b') {
+        e.preventDefault();
+        speakCurrentQuestion('full');
+      } else if (key === 's') {
+        e.preventDefault();
+        stopTts();
+      } else if (key === 'o') {
+        e.preventDefault();
+        speakCurrentQuestion('options');
+      } else if (key === 'w') {
+        e.preventDefault();
+        speakRemainingTime();
+      }
+    };
+    window.addEventListener('keydown', onTtsShortcut);
+    return () => window.removeEventListener('keydown', onTtsShortcut);
+  }, [ttsModeEnabled, loading, speakCurrentQuestion, stopTts, speakRemainingTime]);
 
   const handleChangeFontSize = (nextSize: FontScaleSize) => {
     setFontSize(nextSize);
@@ -212,15 +410,38 @@ export default function LembarUjianPage({
     }
   }, []);
 
-  // Navigasi ke nomor soal tertentu + Smooth Scroll ke atas kartu soal
+  // Navigasi ke nomor soal tertentu + Smooth Scroll ke atas kartu soal + Fokus otomatis untuk Screen Reader (Narrator/NVDA/TalkBack)
   const navigateToQuestion = useCallback((targetIndex: number) => {
     ensureKioskFullscreenOnGesture();
+    stopTts();
     const bounded = Math.max(0, Math.min(soalList.length - 1, targetIndex));
     setCurrentIndex(bounded);
+    const targetSoal = soalList[bounded];
+    if (targetSoal) {
+      setSrAnnouncement(
+        `Soal nomor ${bounded + 1} dari ${soalList.length}, tipe ${targetSoal.tipeSoal.replace(/_/g, ' ')}.`
+      );
+    }
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      requestAnimationFrame(() => {
+        questionHeadingRef.current?.focus({ preventScroll: true });
+      });
     }
-  }, [soalList.length, ensureKioskFullscreenOnGesture]);
+  }, [soalList, ensureKioskFullscreenOnGesture, stopTts]);
+
+  // Tutup modal Daftar Soal / Konfirmasi Selesai dengan tombol Escape (ramah keyboard & screen reader)
+  useEffect(() => {
+    if (!showNavGrid && !showSubmitModal) return;
+    const onModalEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.code === 'Escape') {
+        if (showNavGrid) setShowNavGrid(false);
+        if (showSubmitModal) setShowSubmitModal(false);
+      }
+    };
+    window.addEventListener('keydown', onModalEscape);
+    return () => window.removeEventListener('keydown', onModalEscape);
+  }, [showNavGrid, showSubmitModal]);
 
   // 1. Inisialisasi Android Exambro Native Bridge & Fetch Soal dengan Dukungan Fallback IndexedDB
   useEffect(() => {
@@ -288,6 +509,8 @@ export default function LembarUjianPage({
         const json = await res.json();
         if (res.status === 403 && json.isLocked) {
           isSubmittedRef.current = true;
+          cbtIndonesianTTS.stop();
+          setIsTtsSpeaking(false);
           await exitUniversalFullscreen();
           releaseExambroKioskSecurity();
           cbtSecurityAudio.triggerFullWarning(
@@ -412,14 +635,24 @@ export default function LembarUjianPage({
         setIsSecurityUnlocked(false);
       }
 
+      // Cek apakah perangkat dipakai bergantian oleh peserta berbeda pada ujianId yang sama (anti kontaminasi cache antar sesi)
+      const prevCachedSession = await getExamSessionFromIndexedDB(ujianId);
+      const isSamePesertaCache =
+        !prevCachedSession?.pesertaUjianId ||
+        prevCachedSession.pesertaUjianId === data.data.pesertaUjianId;
+
       await saveExamSessionToIndexedDB(ujianId, {
         pesertaUjianId: data.data.pesertaUjianId,
         ujianInfo: data.data.ujian,
         soalList: data.data.soalList,
       });
 
-      const localCachedAnswers = await getAllCachedAnswersFromIndexedDB(ujianId);
-      const nativeExambroAnswers = await fetchAnswersFromAndroidExambro(ujianId);
+      const localCachedAnswers = isSamePesertaCache
+        ? await getAllCachedAnswersFromIndexedDB(ujianId)
+        : {};
+      const nativeExambroAnswers = isSamePesertaCache
+        ? await fetchAnswersFromAndroidExambro(ujianId)
+        : null;
 
       const map: Record<string, JawabanState> = {};
       data.data.soalList.forEach((s: SoalItem) => {
@@ -509,7 +742,9 @@ export default function LembarUjianPage({
 
       if (devInfo.hasFullscreen) {
         try {
-          await requestUniversalFullscreen(document.documentElement);
+          if (!isCurrentlyFullscreen()) {
+            await requestUniversalFullscreen(document.documentElement);
+          }
           setIsFullscreen(isCurrentlyFullscreen());
         } catch (fsErr) {
           console.warn('Fullscreen request non-fatal:', fsErr);
@@ -553,12 +788,30 @@ export default function LembarUjianPage({
     if (!t || t === '[]' || t === '{}') return false;
     if (soal?.tipeSoal === 'MENJODOHKAN' && soal.matchingData) {
       try {
-        const expectedPairs = JSON.parse(soal.matchingData);
+        const parsedMatching = JSON.parse(soal.matchingData);
+        const expectedCount = Array.isArray(parsedMatching)
+          ? parsedMatching.length
+          : Array.isArray(parsedMatching?.leftItems)
+          ? parsedMatching.leftItems.length
+          : 0;
         const answeredMap = JSON.parse(t);
-        if (Array.isArray(expectedPairs) && expectedPairs.length > 0 && typeof answeredMap === 'object' && answeredMap !== null) {
-          return Object.keys(answeredMap).filter((k) => Boolean(answeredMap[k])).length >= expectedPairs.length;
+        if (expectedCount > 0 && typeof answeredMap === 'object' && answeredMap !== null) {
+          return Object.keys(answeredMap).filter((k) => Boolean(answeredMap[k])).length >= expectedCount;
         }
       } catch {}
+    }
+    if (soal?.tipeSoal === 'BENAR_SALAH_KOMPLEKS' && Array.isArray(soal.opsiJawaban) && soal.opsiJawaban.length > 0) {
+      try {
+        const answeredMap = JSON.parse(t);
+        if (typeof answeredMap === 'object' && answeredMap !== null && !Array.isArray(answeredMap)) {
+          return soal.opsiJawaban.every((o) => {
+            const v = String(answeredMap[o.id] ?? '').trim().toUpperCase();
+            return v === 'BENAR' || v === 'SALAH';
+          });
+        }
+      } catch {
+        return false;
+      }
     }
     return true;
   }, []);
@@ -566,6 +819,8 @@ export default function LembarUjianPage({
   // Submit / Selesai Ujian (Didefinisikan dengan useCallback stabil untuk dipanggil dari Timer maupun Tombol Submit)
   const handleSelesaiUjian = useCallback(async (isAuto = false) => {
     if (isSubmittedRef.current) return;
+    cbtIndonesianTTS.stop();
+    setIsTtsSpeaking(false);
 
     Object.keys(textDebounceRef.current).forEach((sid) => {
       if (textDebounceRef.current[sid]) {
@@ -706,7 +961,11 @@ export default function LembarUjianPage({
 
       if (remainingSec <= 0) {
         if (timerRef.current) clearInterval(timerRef.current);
-        handleSelesaiUjian(true);
+        // Tambahkan jitter acak 0-2.5 detik saat auto-submit serentak agar 790 perangkat tidak menghantam server di milidetik yang persis sama
+        const jitterMs = Math.floor(Math.random() * 2500);
+        setTimeout(() => {
+          handleSelesaiUjian(true);
+        }, jitterMs);
       }
     };
 
@@ -767,7 +1026,7 @@ export default function LembarUjianPage({
         // Jika sedang Fullscreen API (di mana native visualViewport zoom dikunci oleh browser), aktifkan Kiosk Pinch-Zoom
         if (isCurrentlyFullscreen()) {
           pinchStartDistRef.current = getTouchDistance(e.touches[0], e.touches[1]);
-          pinchStartScaleRef.current = examZoomScale;
+          pinchStartScaleRef.current = examZoomScaleRef.current;
         }
       }
     };
@@ -781,6 +1040,7 @@ export default function LembarUjianPage({
         if (pinchStartDistRef.current > 10) {
           const ratio = currentDist / pinchStartDistRef.current;
           const nextScale = Math.min(3.0, Math.max(1.0, Math.round(pinchStartScaleRef.current * ratio * 100) / 100));
+          examZoomScaleRef.current = nextScale;
           setExamZoomScale(nextScale);
         }
       }
@@ -801,13 +1061,17 @@ export default function LembarUjianPage({
         if (isCurrentlyFullscreen()) {
           e.preventDefault();
           const delta = e.deltaY < 0 ? 0.12 : -0.12;
-          setExamZoomScale((prev) => Math.min(3.0, Math.max(1.0, Math.round((prev + delta) * 100) / 100)));
+          setExamZoomScale((prev) => {
+            const next = Math.min(3.0, Math.max(1.0, Math.round((prev + delta) * 100) / 100));
+            examZoomScaleRef.current = next;
+            return next;
+          });
         }
       }
     };
 
     stageEl.addEventListener('touchstart', onTouchStart, { passive: true });
-    stageEl.addEventListener('touchmove', onTouchMove, { passive: true });
+    stageEl.addEventListener('touchmove', onTouchMove, { passive: false });
     stageEl.addEventListener('touchend', onTouchEnd, { passive: true });
     stageEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
     stageEl.addEventListener('wheel', onWheelZoom, { passive: false });
@@ -819,7 +1083,7 @@ export default function LembarUjianPage({
       stageEl.removeEventListener('touchcancel', onTouchEnd);
       stageEl.removeEventListener('wheel', onWheelZoom);
     };
-  }, [loading, examZoomScale]);
+  }, [loading]);
 
   // 3. Anti-Cheat Engine Lintas Platform & Pengawasan Area Terkoordinasi (Chrome Ponsel, Safari iOS, Exambro, Desktop)
   useEffect(() => {
@@ -845,6 +1109,10 @@ export default function LembarUjianPage({
 
       if (isHandlingViolation) return;
       isHandlingViolation = true;
+
+      // Hentikan TTS pembaca soal agar peringatan keamanan terdengar jernih tanpa tumpang tindih
+      cbtIndonesianTTS.stop();
+      setIsTtsSpeaking(false);
 
       triggerCheatLog(primaryType, detailMsg, voiceWarning);
       cbtSecurityAudio.triggerFullWarning(voiceWarning);
@@ -1058,7 +1326,23 @@ export default function LembarUjianPage({
     };
 
     const handleSelectStart = (e: Event) => {
+      // Izinkan seleksi kursor di dalam input ISIAN/ESAI agar siswa dapat memperbaiki ketikan tanpa kendala
+      // (salin/potong/tempel tetap diblokir total oleh copy/cut/paste & keyboard lockdown)
+      if (isEditableExamInput(e.target)) return;
       e.preventDefault();
+    };
+
+    // 8. Kiosk Native Exit Attempt Listener (Android Exambro APK Back/Home/Unpin)
+    const handleKioskSecurityViolation = (e: Event) => {
+      const ce = e as CustomEvent<{ type?: string; message?: string }>;
+      const msg =
+        ce?.detail?.message ||
+        'Percobaan keluar dari aplikasi Kiosk / Exambro terdeteksi dan dicegah oleh sistem.';
+      dispatchAreaViolation(
+        'APP_SWITCH_ALERT',
+        msg,
+        'Perhatian. Percobaan keluar dari aplikasi Kiosk tidak diperkenankan selama ujian berlangsung.'
+      );
     };
 
     const handleDragStart = (e: DragEvent) => {
@@ -1084,6 +1368,7 @@ export default function LembarUjianPage({
     window.addEventListener('copy', handleCopyCutPaste);
     window.addEventListener('cut', handleCopyCutPaste);
     window.addEventListener('paste', handleCopyCutPaste);
+    window.addEventListener('cbt-security-violation', handleKioskSecurityViolation);
     document.addEventListener('selectstart', handleSelectStart);
     document.addEventListener('dragstart', handleDragStart);
     document.addEventListener('drop', handleDrop);
@@ -1113,6 +1398,7 @@ export default function LembarUjianPage({
       window.removeEventListener('copy', handleCopyCutPaste);
       window.removeEventListener('cut', handleCopyCutPaste);
       window.removeEventListener('paste', handleCopyCutPaste);
+      window.removeEventListener('cbt-security-violation', handleKioskSecurityViolation);
       document.removeEventListener('selectstart', handleSelectStart);
       document.removeEventListener('dragstart', handleDragStart);
       document.removeEventListener('drop', handleDrop);
@@ -1135,6 +1421,7 @@ export default function LembarUjianPage({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pesertaUjianId, aktivitas, detail }),
+        keepalive: true,
       });
       const resJson = await res.json();
       const currentViolation = resJson.data?.totalPelanggaran ?? 0;
@@ -1213,6 +1500,8 @@ export default function LembarUjianPage({
         const data = await res.json();
         if (res.status === 403 && data.isLocked) {
           isSubmittedRef.current = true;
+          cbtIndonesianTTS.stop();
+          setIsTtsSpeaking(false);
           await exitUniversalFullscreen();
           releaseExambroKioskSecurity();
           cbtSecurityAudio.triggerFullWarning(
@@ -1224,6 +1513,27 @@ export default function LembarUjianPage({
             subtitle:
               data.message ||
               'Akses pengerjaan ujian Anda telah dikunci sementara oleh Pengawas Ruang. Silakan melapor kepada Pengawas Ruang untuk verifikasi.',
+            redirectTo: '/siswa',
+          });
+          return;
+        }
+        if ((res.status === 400 && data.isFinished) || (res.status === 409 && data.isResetLogin)) {
+          isSubmittedRef.current = true;
+          cbtIndonesianTTS.stop();
+          setIsTtsSpeaking(false);
+          await exitUniversalFullscreen();
+          releaseExambroKioskSecurity();
+          if (res.status === 400 && data.isFinished) {
+            cbtSecurityAudio.speakSuccess(
+              'Sesi ujian Anda telah diselesaikan oleh Pengawas Ruang dan seluruh jawaban yang terisi berhasil diamankan.'
+            );
+          }
+          setSystemNoticeModal({
+            variant: res.status === 400 && data.isFinished ? 'completed' : 'locked',
+            title: res.status === 400 && data.isFinished ? 'Sesi Ujian Telah Diselesaikan' : 'Pembaruan Sesi Perangkat',
+            subtitle:
+              data.message ||
+              'Status sesi ujian Anda telah diperbarui oleh Pengawas Ruang. Silakan kembali ke halaman daftar ujian.',
             redirectTo: '/siswa',
           });
           return;
@@ -1265,6 +1575,18 @@ export default function LembarUjianPage({
     const curr = jawabanMap[soalId] || { jawabanDipilih: '', raguRagu: false };
     const nextVal = curr.jawabanDipilih === opsiId ? '' : opsiId;
     saveJawaban(soalId, nextVal, curr.raguRagu, true);
+    if (ttsModeEnabledRef.current) {
+      const soal = soalList.find((s) => s.id === soalId);
+      const opt = soal?.opsiJawaban.find((o) => o.id === opsiId);
+      const msg = nextVal
+        ? `Opsi ${opt?.label || ''} dipilih.`
+        : `Pilihan opsi ${opt?.label || ''} dibatalkan.`;
+      cbtIndonesianTTS.speak(msg, ttsRateRef.current, {
+        onStart: () => setIsTtsSpeaking(true),
+        onEnd: () => setIsTtsSpeaking(false),
+        onError: () => setIsTtsSpeaking(false),
+      });
+    }
   };
 
   const handleSelectOpsiKompleks = (soalId: string, opsiId: string) => {
@@ -1278,13 +1600,27 @@ export default function LembarUjianPage({
       currentIds = [];
     }
 
-    if (currentIds.includes(opsiId)) {
+    const isNowChecked = !currentIds.includes(opsiId);
+    if (!isNowChecked) {
       currentIds = currentIds.filter((id) => id !== opsiId);
     } else {
       currentIds.push(opsiId);
     }
 
     saveJawaban(soalId, JSON.stringify(currentIds), curr.raguRagu, true);
+    const soal = soalList.find((s) => s.id === soalId);
+    const opt = soal?.opsiJawaban.find((o) => o.id === opsiId);
+    const msg = isNowChecked
+      ? `Opsi ${opt?.label || ''} dicentang.`
+      : `Centang opsi ${opt?.label || ''} dibatalkan.`;
+    setSrAnnouncement(msg);
+    if (ttsModeEnabledRef.current) {
+      cbtIndonesianTTS.speak(msg, ttsRateRef.current, {
+        onStart: () => setIsTtsSpeaking(true),
+        onEnd: () => setIsTtsSpeaking(false),
+        onError: () => setIsTtsSpeaking(false),
+      });
+    }
   };
 
   const handleSelectBenarSalahKompleks = (soalId: string, opsiId: string, value: 'BENAR' | 'SALAH') => {
@@ -1305,6 +1641,18 @@ export default function LembarUjianPage({
 
     currentMap[opsiId] = value;
     saveJawaban(soalId, JSON.stringify(currentMap), curr.raguRagu, true);
+    const soal = soalList.find((s) => s.id === soalId);
+    const optIdx = soal?.opsiJawaban.findIndex((o) => o.id === opsiId) ?? -1;
+    const optLabel = soal?.opsiJawaban[optIdx]?.label || (optIdx >= 0 ? String(optIdx + 1) : '');
+    const msg = `Pernyataan ${optLabel} dijawab ${value.toLowerCase()}.`;
+    setSrAnnouncement(msg);
+    if (ttsModeEnabledRef.current) {
+      cbtIndonesianTTS.speak(msg, ttsRateRef.current, {
+        onStart: () => setIsTtsSpeaking(true),
+        onEnd: () => setIsTtsSpeaking(false),
+        onError: () => setIsTtsSpeaking(false),
+      });
+    }
   };
 
   const handleToggleRagu = () => {
@@ -1313,7 +1661,19 @@ export default function LembarUjianPage({
     const currentSoal = soalList[currentIndex];
     if (!currentSoal) return;
     const curr = jawabanMap[currentSoal.id] || { jawabanDipilih: '', raguRagu: false };
-    saveJawaban(currentSoal.id, curr.jawabanDipilih, !curr.raguRagu, true);
+    const nextRagu = !curr.raguRagu;
+    saveJawaban(currentSoal.id, curr.jawabanDipilih, nextRagu, true);
+    if (ttsModeEnabledRef.current) {
+      cbtIndonesianTTS.speak(
+        nextRagu ? 'Soal ditandai ragu-ragu.' : 'Tanda ragu-ragu dihapus.',
+        ttsRateRef.current,
+        {
+          onStart: () => setIsTtsSpeaking(true),
+          onEnd: () => setIsTtsSpeaking(false),
+          onError: () => setIsTtsSpeaking(false),
+        }
+      );
+    }
   };
 
   const handleInputTeks = (soalId: string, text: string) => {
@@ -1342,6 +1702,17 @@ export default function LembarUjianPage({
     }
 
     saveJawaban(soalId, JSON.stringify(mapping), curr.raguRagu, true);
+    const msg = rightText
+      ? `Pasangan dipilih: ${rightText.replace(/<[^>]+>/g, '').slice(0, 60)}.`
+      : 'Pilihan pasangan dibatalkan.';
+    setSrAnnouncement(msg);
+    if (ttsModeEnabledRef.current) {
+      cbtIndonesianTTS.speak(msg, ttsRateRef.current, {
+        onStart: () => setIsTtsSpeaking(true),
+        onEnd: () => setIsTtsSpeaking(false),
+        onError: () => setIsTtsSpeaking(false),
+      });
+    }
   };
 
   const handleDownloadEmergencyBackup = async () => {
@@ -1455,10 +1826,9 @@ export default function LembarUjianPage({
   return (
     <div
       id="cbt-exam-root"
-      className={`min-h-screen min-h-[100dvh] bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col justify-between font-sans overflow-x-hidden ${
+      className={`min-h-screen min-h-[100dvh] bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col justify-between font-sans overflow-x-clip ${
         ujianInfo?.lockBrowser !== false ? 'cbt-exam-lockdown select-none' : 'selection:bg-blue-600 selection:text-white'
       } ${isPrivacyObscured && ujianInfo?.lockBrowser !== false ? 'cbt-privacy-shield-active' : ''}`}
-      style={{ touchAction: 'pan-x pan-y pinch-zoom' }}
     >
       {/* Privacy Shield Blindfold Overlay */}
       {isPrivacyObscured && ujianInfo?.lockBrowser !== false && !isSubmittedRef.current && (
@@ -1562,6 +1932,17 @@ export default function LembarUjianPage({
         </div>
       )}
 
+      {/* Skip Link & Live Region untuk Screen Reader (Windows Narrator, NVDA, JAWS, ChromeVox, TalkBack, VoiceOver) */}
+      <a
+        href="#cbt-question-heading"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[120] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-blue-700 focus:text-white focus:font-bold focus:text-sm focus:shadow-lg"
+      >
+        Lewati ke isi soal
+      </a>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {srAnnouncement}
+      </div>
+
       {/* Sticky Header CBT: Sejajar Presisi dengan Main max-w-5xl (Tanpa Offset Kiri/Kanan) */}
       <header
         id="cbt-exam-header"
@@ -1609,6 +1990,8 @@ export default function LembarUjianPage({
           {/* Center: Realtime Countdown Timer (Tabular Nums Anti-Geser) */}
           <div className="flex items-center gap-2 shrink-0">
             <div
+              role="timer"
+              aria-label={`Sisa waktu ujian ${formatTime(sisaDetik)}`}
               className={`min-h-[38px] flex items-center gap-1.5 border px-2.5 sm:px-3 py-1 rounded-lg transition-colors ${
                 sisaDetik <= 300
                   ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800'
@@ -1616,6 +1999,7 @@ export default function LembarUjianPage({
               }`}
             >
               <Clock
+                aria-hidden="true"
                 className={`w-3.5 h-3.5 shrink-0 ${
                   sisaDetik <= 300 ? 'text-rose-600' : 'text-slate-600 dark:text-slate-400'
                 }`}
@@ -1667,12 +2051,12 @@ export default function LembarUjianPage({
             ) : null}
           </div>
 
-          {/* Right: Quick Tools (Font Size, ThemeToggle, Daftar Soal) */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Right: Quick Tools (Font Size, ThemeToggle, Mode Suara TTS, Daftar Soal) */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
               onClick={cycleMobileFontSize}
-              className="md:hidden min-w-[40px] min-h-[38px] px-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center justify-center gap-0.5 active:scale-95 touch-manipulation"
+              className="md:hidden min-w-[36px] min-h-[38px] px-1.5 sm:px-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center justify-center gap-0.5 active:scale-95 touch-manipulation"
               title="Ubah Ukuran Teks Soal"
             >
               <Type className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
@@ -1697,6 +2081,28 @@ export default function LembarUjianPage({
             </div>
 
             <ThemeToggle size="sm" />
+
+            {ttsSupported && (
+              <button
+                type="button"
+                onClick={toggleTtsMode}
+                aria-pressed={ttsModeEnabled}
+                aria-label={ttsModeEnabled ? 'Matikan Mode Suara Text-to-Speech Bahasa Indonesia' : 'Aktifkan Mode Suara Text-to-Speech Bahasa Indonesia'}
+                title={ttsModeEnabled ? 'Mode Suara TTS Aktif (Klik untuk mematikan)' : 'Aktifkan Mode Suara TTS Bahasa Indonesia'}
+                className={`min-h-[38px] min-w-[38px] px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95 touch-manipulation ${
+                  ttsModeEnabled
+                    ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
+                    : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {ttsModeEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Headphones className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="hidden lg:inline">{ttsModeEnabled ? 'TTS Aktif' : 'Mode Suara'}</span>
+              </button>
+            )}
 
             {deviceSec?.hasFullscreen && (!isFullscreen || ujianInfo?.lockBrowser === false) && (
               <button
@@ -1738,7 +2144,11 @@ export default function LembarUjianPage({
 
       {/* Warning Alert Anti-Cheat */}
       {cheatWarning && (
-        <div className="w-full bg-rose-50 dark:bg-rose-950/80 border-b border-rose-200 dark:border-rose-800 px-3 sm:px-5 lg:px-6 py-2 text-rose-800 dark:text-rose-200 text-xs z-20">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="w-full bg-rose-50 dark:bg-rose-950/80 border-b border-rose-200 dark:border-rose-800 px-3 sm:px-5 lg:px-6 py-2 text-rose-800 dark:text-rose-200 text-xs z-20"
+        >
           <div className="max-w-5xl mx-auto flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
@@ -1755,14 +2165,122 @@ export default function LembarUjianPage({
         </div>
       )}
 
-      {/* Main Content Area: Sejajar Presisi max-w-5xl, Mendukung Touchscreen, Scroll & Cubit Layar 2 Jari */}
+      {/* Main Content Area: Sejajar Presisi max-w-5xl, Mendukung Touchscreen, Scroll 1 Jari & Cubit Layar 2 Jari */}
       <main
         ref={questionStageRef}
         id="cbt-question-zoom-stage"
         className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-5 lg:px-6 pt-3 sm:pt-5 pb-24 sm:pb-8 flex flex-col justify-between"
-        style={{ touchAction: 'pan-y pinch-zoom' }}
       >
-        <div className={`w-full rounded-xl ${examZoomScale > 1.01 ? 'overflow-x-auto custom-scrollbar' : 'overflow-visible'}`}>
+        {/* Pembungkus Konten Utama agar flex justify-between tetap menjaga panel TTS + kartu soal rapat di atas dan toolbar di bawah */}
+        <div className="w-full space-y-3">
+        {/* Panel Kontrol Mode Text-to-Speech (TTS) Bahasa Indonesia (Opt-In, Tanpa Konflik dengan Narrator/NVDA) */}
+        {ttsModeEnabled && ttsSupported && (
+          <section
+            aria-label="Kontrol Pembaca Suara Bahasa Indonesia"
+            className="w-full max-w-full bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/80 rounded-xl p-2.5 sm:p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isTtsSpeaking ? (
+                <button
+                  type="button"
+                  onClick={stopTts}
+                  className="min-h-[44px] px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold flex items-center gap-1.5 transition cursor-pointer active:scale-[0.98] touch-manipulation"
+                >
+                  <Square className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Hentikan Suara (Alt+S)</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => speakCurrentQuestion('full')}
+                  className="min-h-[44px] px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center gap-1.5 transition cursor-pointer active:scale-[0.98] touch-manipulation"
+                >
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Bacakan Soal &amp; Opsi (Alt+B)</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => speakCurrentQuestion('question')}
+                className="min-h-[44px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-blue-200 dark:border-blue-800 text-slate-800 dark:text-slate-100 font-semibold transition cursor-pointer active:scale-[0.98] touch-manipulation"
+              >
+                Soal Saja
+              </button>
+
+              <button
+                type="button"
+                onClick={() => speakCurrentQuestion('options')}
+                className="min-h-[44px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-blue-200 dark:border-blue-800 text-slate-800 dark:text-slate-100 font-semibold transition cursor-pointer active:scale-[0.98] touch-manipulation"
+              >
+                Opsi (Alt+O)
+              </button>
+
+              <button
+                type="button"
+                onClick={speakRemainingTime}
+                className="min-h-[44px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-blue-200 dark:border-blue-800 text-slate-800 dark:text-slate-100 font-semibold transition cursor-pointer active:scale-[0.98] touch-manipulation"
+              >
+                Waktu (Alt+W)
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                role="group"
+                aria-label="Kecepatan suara pembaca soal"
+                className="flex items-center bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800 rounded-lg p-0.5"
+              >
+                {([0.8, 1.0, 1.25, 1.5] as TtsRateOption[]).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    aria-pressed={ttsRate === r}
+                    onClick={() => handleChangeTtsRate(r)}
+                    className={`min-h-[36px] min-w-[38px] px-2 py-1 rounded-md text-[11px] font-bold transition cursor-pointer touch-manipulation ${
+                      ttsRate === r
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {r}x
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                aria-pressed={ttsAutoRead}
+                onClick={toggleTtsAutoRead}
+                className={`min-h-[44px] px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer touch-manipulation ${
+                  ttsAutoRead
+                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                    : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {ttsAutoRead ? 'Auto-Baca: Aktif' : 'Auto-Baca: Mati'}
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleTtsMode}
+                aria-label="Tutup dan matikan Mode Suara TTS"
+                className="min-h-[44px] min-w-[44px] p-2 rounded-lg bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition cursor-pointer touch-manipulation"
+                title="Matikan Mode Suara TTS"
+              >
+                <VolumeX className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </section>
+        )}
+
+        <div
+          className={`w-full rounded-xl ${
+            examZoomScale > 1.01
+              ? 'overflow-x-auto overscroll-x-contain overscroll-y-auto'
+              : 'overflow-visible'
+          }`}
+        >
           <div
             id="cbt-question-zoom-surface"
             style={examZoomScale > 1.01 ? ({ zoom: examZoomScale } as React.CSSProperties) : undefined}
@@ -1771,9 +2289,14 @@ export default function LembarUjianPage({
             {/* Bar Info Tipe Soal & Kontrol Zoom */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700">
-                  Soal #{currentIndex + 1} • {currentSoal.tipeSoal.replace('_', ' ')}
-                </span>
+                <h2
+                  ref={questionHeadingRef}
+                  id="cbt-question-heading"
+                  tabIndex={-1}
+                  className="font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 focus:outline-none"
+                >
+                  Soal #{currentIndex + 1} • {currentSoal.tipeSoal.replace(/_/g, ' ')}
+                </h2>
                 {currentJawaban.raguRagu && (
                   <span className="font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-800">
                     Ditandai Ragu-Ragu
@@ -1828,10 +2351,17 @@ export default function LembarUjianPage({
             {/* Question Audio Player */}
             {currentSoal.mediaAudio && (
               <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center gap-3">
-                <div className="w-8 h-8 rounded-md bg-blue-600 text-white flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-md bg-blue-600 text-white flex items-center justify-center shrink-0" aria-hidden="true">
                   <Volume2 className="w-4 h-4" />
                 </div>
-                <audio ref={audioRef} controls src={currentSoal.mediaAudio} className="w-full h-9" />
+                <audio
+                  ref={audioRef}
+                  controls
+                  src={currentSoal.mediaAudio}
+                  onPlay={() => stopTts()}
+                  aria-label={`Pemutar audio untuk soal nomor ${currentIndex + 1}`}
+                  className="w-full h-9"
+                />
               </div>
             )}
 
@@ -1857,7 +2387,11 @@ export default function LembarUjianPage({
 
             {/* Opsi Jawaban: Pilihan Ganda & Benar Salah */}
             {(currentSoal.tipeSoal === 'PG' || currentSoal.tipeSoal === 'BENAR_SALAH') && (
-              <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div
+                role="radiogroup"
+                aria-label={`Pilihan jawaban soal nomor ${currentIndex + 1}`}
+                className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800"
+              >
                 {currentSoal.opsiJawaban.map((opsi) => {
                   const isSelected = currentJawaban.jawabanDipilih === opsi.id;
 
@@ -1865,6 +2399,8 @@ export default function LembarUjianPage({
                     <button
                       key={opsi.id}
                       type="button"
+                      role="radio"
+                      aria-checked={isSelected}
                       onClick={() => handleSelectOpsi(currentSoal.id, opsi.id)}
                       className={`min-h-[48px] w-full text-left p-3 sm:px-4 sm:py-3 rounded-lg border transition-colors flex items-start gap-3 cursor-pointer touch-manipulation active:scale-[0.995] ${
                         isSelected
@@ -1899,7 +2435,11 @@ export default function LembarUjianPage({
 
             {/* Opsi Jawaban: Pilihan Ganda Kompleks */}
             {currentSoal.tipeSoal === 'PG_KOMPLEKS' && (
-              <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div
+                role="group"
+                aria-label={`Pilihan ganda kompleks soal nomor ${currentIndex + 1}`}
+                className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800"
+              >
                 <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 border-l-4 border-l-blue-600 text-slate-700 dark:text-slate-300 px-3 py-2 rounded-md text-xs font-medium">
                   Pilihan Ganda Kompleks: Pilih satu atau lebih jawaban yang benar.
                 </div>
@@ -1916,6 +2456,8 @@ export default function LembarUjianPage({
                     <button
                       key={opsi.id}
                       type="button"
+                      role="checkbox"
+                      aria-checked={isSelected}
                       onClick={() => handleSelectOpsiKompleks(currentSoal.id, opsi.id)}
                       className={`min-h-[48px] w-full text-left p-3 sm:px-4 sm:py-3 rounded-lg border transition-colors flex items-start gap-3 cursor-pointer touch-manipulation active:scale-[0.995] ${
                         isSelected
@@ -1989,9 +2531,11 @@ export default function LembarUjianPage({
                             )}
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 flex-shrink-0 self-end sm:self-center">
+                        <div className="flex items-center gap-2 flex-shrink-0 self-end sm:self-center" role="group" aria-label={`Pilihan Benar atau Salah untuk pernyataan ${opsi.label || idx + 1}`}>
                           <button
                             type="button"
+                            aria-pressed={selectedVal === 'BENAR'}
+                            aria-label={`Pernyataan ${opsi.label || idx + 1}: Benar`}
                             onClick={() => handleSelectBenarSalahKompleks(currentSoal.id, opsi.id, 'BENAR')}
                             className={`min-h-[44px] min-w-[76px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold border transition-colors cursor-pointer touch-manipulation active:scale-[0.98] ${
                               selectedVal === 'BENAR'
@@ -2003,6 +2547,8 @@ export default function LembarUjianPage({
                           </button>
                           <button
                             type="button"
+                            aria-pressed={selectedVal === 'SALAH'}
+                            aria-label={`Pernyataan ${opsi.label || idx + 1}: Salah`}
                             onClick={() => handleSelectBenarSalahKompleks(currentSoal.id, opsi.id, 'SALAH')}
                             className={`min-h-[44px] min-w-[76px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold border transition-colors cursor-pointer touch-manipulation active:scale-[0.98] ${
                               selectedVal === 'SALAH'
@@ -2036,24 +2582,32 @@ export default function LembarUjianPage({
                 </div>
 
                 {(() => {
-                  let matchingPairs: { left: string; right: string }[] = [];
+                  let leftItems: string[] = [];
+                  let rightOptions: string[] = [];
                   try {
                     if (currentSoal.matchingData) {
-                      matchingPairs = JSON.parse(currentSoal.matchingData);
+                      const parsed = JSON.parse(currentSoal.matchingData);
+                      if (Array.isArray(parsed)) {
+                        // Fallback kompatibilitas sesi cache lama
+                        leftItems = parsed.map((p: any) => String(p?.left ?? '')).filter(Boolean);
+                        rightOptions = Array.from(new Set(parsed.map((p: any) => String(p?.right ?? '').trim()).filter(Boolean))).sort();
+                      } else if (parsed && typeof parsed === 'object') {
+                        leftItems = Array.isArray(parsed.leftItems) ? parsed.leftItems : [];
+                        rightOptions = Array.isArray(parsed.rightOptions) ? parsed.rightOptions : [];
+                      }
                     }
                   } catch {
-                    matchingPairs = [];
+                    leftItems = [];
+                    rightOptions = [];
                   }
 
-                  if (matchingPairs.length === 0) {
+                  if (leftItems.length === 0) {
                     return (
                       <div className="p-4 text-center text-xs text-slate-400">
                         Data pasangan soal belum diatur.
                       </div>
                     );
                   }
-
-                  const rightOptions = Array.from(new Set(matchingPairs.map((p) => p.right.trim()))).sort();
 
                   let currentMatches: Record<string, string> = {};
                   try {
@@ -2066,8 +2620,8 @@ export default function LembarUjianPage({
 
                   return (
                     <div className="space-y-2">
-                      {matchingPairs.map((pair, pIdx) => {
-                        const selectedRight = currentMatches[pair.left] || '';
+                      {leftItems.map((leftLabel, pIdx) => {
+                        const selectedRight = currentMatches[leftLabel] || '';
                         const isMatched = Boolean(selectedRight);
 
                         return (
@@ -2084,7 +2638,7 @@ export default function LembarUjianPage({
                                 {pIdx + 1}
                               </span>
                               <div className={`font-medium text-slate-900 dark:text-white min-w-0 ${optionFontClass}`}>
-                                <MathRenderer content={pair.left} />
+                                <MathRenderer content={leftLabel} />
                               </div>
                             </div>
 
@@ -2100,11 +2654,12 @@ export default function LembarUjianPage({
                                       onClick={() => {
                                         handleSelectMatching(
                                           currentSoal.id,
-                                          pair.left,
+                                          leftLabel,
                                           isSelectedOpt ? '' : opt
                                         );
                                       }}
                                       aria-pressed={isSelectedOpt}
+                                      aria-label={`Pernyataan ${pIdx + 1}: pasangkan dengan ${opt.replace(/<[^>]+>/g, '').trim()}`}
                                       className={`min-h-[44px] px-3 py-2 rounded-lg text-left text-sm sm:text-xs font-medium border transition active:scale-[0.98] flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${
                                         isSelectedOpt
                                           ? 'bg-blue-600 text-white border-blue-600 font-semibold shadow-sm'
@@ -2132,10 +2687,11 @@ export default function LembarUjianPage({
             {/* Input Jawaban: Isian Singkat */}
             {currentSoal.tipeSoal === 'ISIAN' && (
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <label htmlFor="cbt-isian-input" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Jawaban Singkat:
                 </label>
                 <input
+                  id="cbt-isian-input"
                   type="text"
                   value={currentJawaban.jawabanDipilih || ''}
                   onChange={(e) => handleInputTeks(currentSoal.id, e.target.value)}
@@ -2161,10 +2717,11 @@ export default function LembarUjianPage({
             {/* Input Jawaban: Esai / Uraian */}
             {currentSoal.tipeSoal === 'ESAI' && (
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <label htmlFor="cbt-esai-input" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Uraian Jawaban:
                 </label>
                 <textarea
+                  id="cbt-esai-input"
                   rows={5}
                   value={currentJawaban.jawabanDipilih || ''}
                   onChange={(e) => handleInputTeks(currentSoal.id, e.target.value)}
@@ -2187,6 +2744,7 @@ export default function LembarUjianPage({
             )}
           </div>
         </div>
+        </div>
 
         {/* Bottom Navigation Toolbar: Sejajar Presisi Kiri-Kanan dengan Lembar Soal */}
         <div className="fixed sm:static bottom-0 left-0 right-0 z-30 sm:mt-4 bg-white dark:bg-slate-900 border-t sm:border border-slate-200 dark:border-slate-800 px-3 py-2 sm:p-3 sm:rounded-xl pb-[max(0.5rem,env(safe-area-inset-bottom))]">
@@ -2203,6 +2761,7 @@ export default function LembarUjianPage({
 
             <button
               type="button"
+              aria-pressed={currentJawaban.raguRagu}
               onClick={handleToggleRagu}
               className={`min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer border active:scale-[0.99] touch-manipulation ${
                 currentJawaban.raguRagu
@@ -2240,6 +2799,10 @@ export default function LembarUjianPage({
       {/* Grid Nomor Soal Modal (Tegas & Simetris) */}
       {showNavGrid && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cbt-nav-grid-title"
+          data-cbt-dismissible-modal="true"
           className="fixed inset-0 bg-slate-950/70 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-contain"
           onClick={() => setShowNavGrid(false)}
         >
@@ -2248,8 +2811,8 @@ export default function LembarUjianPage({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3 shrink-0">
-              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Grid className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <h3 id="cbt-nav-grid-title" className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Grid className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
                 <span>Daftar Nomor Soal ({totalTerjawab}/{soalList.length})</span>
               </h3>
               <button
@@ -2280,6 +2843,8 @@ export default function LembarUjianPage({
                   <button
                     key={s.id}
                     type="button"
+                    aria-current={isCurrent ? 'step' : undefined}
+                    aria-label={`Soal nomor ${idx + 1}, ${isCurrent ? 'sedang dibuka, ' : ''}${isRagu ? 'ditandai ragu-ragu' : isAnswered ? 'sudah dijawab' : 'belum dijawab'}`}
                     onClick={() => {
                       navigateToQuestion(idx);
                       setShowNavGrid(false);
@@ -2327,14 +2892,20 @@ export default function LembarUjianPage({
 
       {/* Confirmation Submit Modal (Tegas, Bersih, Tanpa Bentuk Melonjong Berlebihan) */}
       {showSubmitModal && (
-        <div className="fixed inset-0 bg-slate-950/75 z-50 flex items-center justify-center p-4 overflow-y-auto overscroll-contain">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cbt-submit-modal-title"
+          data-cbt-dismissible-modal="true"
+          className="fixed inset-0 bg-slate-950/75 z-50 flex items-center justify-center p-4 overflow-y-auto overscroll-contain"
+        >
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-md w-full p-5 sm:p-6 shadow-xl space-y-4 text-left my-auto">
             <div className="flex items-start gap-3 border-b border-slate-200 dark:border-slate-800 pb-3.5">
-              <div className="w-10 h-10 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0" aria-hidden="true">
                 <CheckCircle2 className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                <h3 id="cbt-submit-modal-title" className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
                   Konfirmasi Pengumpulan Ujian
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -2438,10 +3009,16 @@ export default function LembarUjianPage({
 
       {/* Modal Institusional Penyelesaian Ujian / Penangguhan Sesi (Tidak Memblokir Suara TTS seperti window.alert!) */}
       {systemNoticeModal && (
-        <div className="fixed inset-0 bg-slate-950/80 z-[110] flex items-center justify-center p-4 overflow-y-auto overscroll-contain">
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="cbt-system-notice-title"
+          className="fixed inset-0 bg-slate-950/80 z-[110] flex items-center justify-center p-4 overflow-y-auto overscroll-contain"
+        >
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4 text-left my-auto">
             <div className="flex items-start gap-3 border-b border-slate-200 dark:border-slate-800 pb-3.5">
               <div
+                aria-hidden="true"
                 className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${
                   systemNoticeModal.variant === 'completed'
                     ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400'
@@ -2462,7 +3039,7 @@ export default function LembarUjianPage({
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
                   Pemberitahuan Resmi Sistem CBT
                 </span>
-                <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white mt-0.5">
+                <h3 id="cbt-system-notice-title" className="text-base sm:text-lg font-bold text-slate-900 dark:text-white mt-0.5">
                   {systemNoticeModal.title}
                 </h3>
               </div>

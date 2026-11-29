@@ -129,15 +129,69 @@ export function TesTambahView({
       }
     }
 
+    const parsedMinSoal = form.minSoal !== '' && form.minSoal !== null ? parseInt(String(form.minSoal), 10) : null
+    const parsedMaxSoal = form.maxSoal !== '' && form.maxSoal !== null ? parseInt(String(form.maxSoal), 10) : null
+    const parsedMinJawaban =
+      form.minJawaban !== '' && form.minJawaban !== null && String(form.minJawaban).trim() !== '0'
+        ? parseInt(String(form.minJawaban), 10)
+        : null
+
+    if (
+      (parsedMinSoal !== null && (!Number.isFinite(parsedMinSoal) || parsedMinSoal < 1)) ||
+      (parsedMaxSoal !== null && (!Number.isFinite(parsedMaxSoal) || parsedMaxSoal < 1)) ||
+      (parsedMinJawaban !== null && (!Number.isFinite(parsedMinJawaban) || parsedMinJawaban < 1))
+    ) {
+      showNotification('Kuota Tidak Valid', 'Kuota soal (min/max) dan minimal wajib dijawab harus bernilai minimal 1.', 'warning')
+      return
+    }
+    if (parsedMinSoal !== null && parsedMaxSoal !== null && parsedMinSoal > parsedMaxSoal) {
+      showNotification(
+        'Kuota Soal Tidak Sinkron',
+        `Minimal soal ditampilkan (${parsedMinSoal}) tidak boleh lebih besar daripada maksimal soal ditampilkan (${parsedMaxSoal}).`,
+        'warning'
+      )
+      return
+    }
+    if (parsedMinJawaban !== null && parsedMaxSoal !== null && parsedMinJawaban > parsedMaxSoal) {
+      showNotification(
+        'Minimal Wajib Dijawab Tidak Valid',
+        `Minimal wajib dijawab (${parsedMinJawaban}) tidak boleh lebih tinggi daripada maksimal soal ditampilkan (${parsedMaxSoal}).`,
+        'warning'
+      )
+      return
+    }
+    if (parsedMinJawaban !== null && parsedMinSoal !== null && parsedMinJawaban > parsedMinSoal) {
+      showNotification(
+        'Minimal Wajib Dijawab Tidak Valid',
+        `Minimal wajib dijawab (${parsedMinJawaban}) tidak boleh lebih tinggi daripada minimal soal ditampilkan (${parsedMinSoal}).`,
+        'warning'
+      )
+      return
+    }
+    const selectedMapel = items.find((b) => b.id === form.mataPelajaranId)
+    const totalSoalTopik = selectedMapel?._count?.soalList ?? 0
+    if (parsedMinJawaban !== null && totalSoalTopik > 0 && parsedMinJawaban > totalSoalTopik) {
+      showNotification(
+        'Minimal Wajib Dijawab Melebihi Bank Soal',
+        `Minimal wajib dijawab (${parsedMinJawaban}) tidak boleh melebihi jumlah soal yang tersedia pada topik ini (${totalSoalTopik} soal).`,
+        'warning'
+      )
+      return
+    }
+
     try {
       setSaving(true)
       const finalKode = form.kodeUjian || `TES-${Date.now().toString().slice(-6)}`
+      const payloadWaktuMulai = form.waktuMulai ? new Date(form.waktuMulai).toISOString() : undefined
+      const payloadWaktuSelesai = form.waktuSelesai ? new Date(form.waktuSelesai).toISOString() : undefined
       const res = await fetch('/api/admin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'CREATE_UJIAN',
           ...form,
+          waktuMulai: payloadWaktuMulai,
+          waktuSelesai: payloadWaktuSelesai,
           kodeUjian: finalKode,
         }),
       })
@@ -305,44 +359,50 @@ export function TesTambahView({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="tes-min-soal" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Min. Soal Ditampilkan
               </label>
               <input
+                id="tes-min-soal"
+                data-ai-field="minSoal"
                 type="number"
                 min={1}
                 value={form.minSoal}
                 onChange={(e) => setForm({ ...form, minSoal: e.target.value })}
                 placeholder="Semua soal"
-                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="tes-max-soal" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Maks. Soal Ditampilkan
               </label>
               <input
+                id="tes-max-soal"
+                data-ai-field="maxSoal"
                 type="number"
                 min={1}
                 value={form.maxSoal}
                 onChange={(e) => setForm({ ...form, maxSoal: e.target.value })}
                 placeholder="Semua soal"
-                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="tes-min-jawaban" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Min. Wajib Dijawab
               </label>
               <input
+                id="tes-min-jawaban"
+                data-ai-field="minJawaban"
                 type="number"
                 min={0}
                 value={form.minJawaban}
                 onChange={(e) => setForm({ ...form, minJawaban: e.target.value })}
                 placeholder="Bebas submit"
-                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
               />
             </div>
           </div>
@@ -358,6 +418,8 @@ export function TesTambahView({
             Jenis Penilaian:
           </label>
           <select
+            id="select-tes-mode-penilaian"
+            data-ai-field="modePenilaian"
             value={form.modePenilaian}
             onChange={(e) => setForm({ ...form, modePenilaian: e.target.value })}
             className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-base sm:text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"

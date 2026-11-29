@@ -9,10 +9,16 @@ export function ImageZoomModal() {
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   // Refs untuk gesture pinch-to-zoom & pan 1-jari di layar smartphone (Chrome Android & Safari iOS)
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const scaleRef = useRef<number>(1);
+  const offsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const pinchDistanceRef = useRef<number | null>(null);
   const pinchInitialScaleRef = useRef<number>(1);
   const panStartRef = useRef<{ x: number; y: number; origX: number; origY: number } | null>(null);
   const lastTapRef = useRef<number>(0);
+
+  scaleRef.current = scale;
+  offsetRef.current = offset;
 
   useEffect(() => {
     // Tangkap klik/tap pada gambar di dalam konten soal atau kelas cbt-zoomable-media
@@ -43,7 +49,29 @@ export function ImageZoomModal() {
     };
   }, []);
 
-  if (!activeImg) return null;
+  // Selaraskan penutupan lightbox dengan tombol Escape & tombol Back browser (sesuai pengecualian di cbt-security.ts)
+  useEffect(() => {
+    if (!activeImg) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.code === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setActiveImg(null);
+      }
+    };
+
+    const handlePopState = () => {
+      setActiveImg(null);
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [activeImg]);
 
   const handleZoomIn = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -65,68 +93,107 @@ export function ImageZoomModal() {
     setOffset({ x: 0, y: 0 });
   };
 
-  const getDistance = (touches: React.TouchList) => {
+  const getDistance = (touches: TouchList) => {
     const dx = touches[0].clientX - touches[1].clientX;
     const dy = touches[0].clientY - touches[1].clientY;
     return Math.hypot(dx, dy);
   };
 
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length === 2) {
-      e.preventDefault();
-      pinchDistanceRef.current = getDistance(e.touches);
-      pinchInitialScaleRef.current = scale;
-      panStartRef.current = null;
-    } else if (e.touches.length === 1) {
-      const now = Date.now();
-      // Double-tap untuk toggle zoom 1x <-> 2.2x pada smartphone
-      if (now - lastTapRef.current < 280) {
-        e.preventDefault();
-        if (scale > 1.1) {
-          setScale(1);
-          setOffset({ x: 0, y: 0 });
-        } else {
-          setScale(2.2);
-        }
-        lastTapRef.current = 0;
-        return;
-      }
-      lastTapRef.current = now;
+  // Pasang native non-passive touch listeners agar e.preventDefault() bekerja sempurna di Safari iOS & Chrome Android
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!activeImg || !el) return;
 
-      if (scale > 1) {
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        if (e.cancelable) e.preventDefault();
+        pinchDistanceRef.current = getDistance(e.touches);
+        pinchInitialScaleRef.current = scaleRef.current;
+        panStartRef.current = null;
+      } else if (e.touches.length === 1) {
+        const now = Date.now();
+        if (now - lastTapRef.current < 280) {
+          if (e.cancelable) e.preventDefault();
+          if (scaleRef.current > 1.1) {
+            setScale(1);
+            setOffset({ x: 0, y: 0 });
+          } else {
+            setScale(2.2);
+          }
+          lastTapRef.current = 0;
+          return;
+        }
+        lastTapRef.current = now;
+
+        if (scaleRef.current > 1) {
+          panStartRef.current = {
+            x: e.touches[0].clientX,
+            y: e.touches[0].clientY,
+            origX: offsetRef.current.x,
+            origY: offsetRef.current.y,
+          };
+        }
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchDistanceRef.current !== null) {
+        if (e.cancelable) e.preventDefault();
+        const currentDist = getDistance(e.touches);
+        const ratio = currentDist / pinchDistanceRef.current;
+        const nextScale = Math.min(4.5, Math.max(0.75, pinchInitialScaleRef.current * ratio));
+        setScale(nextScale);
+        if (nextScale <= 1) setOffset({ x: 0, y: 0 });
+      } else if (e.touches.length === 1 && panStartRef.current && scaleRef.current > 1) {
+        if (e.cancelable) e.preventDefault();
+        const dx = e.touches[0].clientX - panStartRef.current.x;
+        const dy = e.touches[0].clientY - panStartRef.current.y;
+        setOffset({
+          x: panStartRef.current.origX + dx,
+          y: panStartRef.current.origY + dy,
+        });
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchDistanceRef.current = null;
+      }
+      if (e.touches.length === 1 && scaleRef.current > 1) {
         panStartRef.current = {
           x: e.touches[0].clientX,
           y: e.touches[0].clientY,
-          origX: offset.x,
-          origY: offset.y,
+          origX: offsetRef.current.x,
+          origY: offsetRef.current.y,
         };
+      } else if (e.touches.length === 0) {
+        panStartRef.current = null;
       }
-    }
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [activeImg]);
+
+  const handleWheel = (e: React.WheelEvent) => {
+    const delta = e.deltaY < 0 ? 0.25 : -0.25;
+    setScale((prev) => {
+      const next = Math.min(4.5, Math.max(0.75, Number((prev + delta).toFixed(2))));
+      if (next <= 1) setOffset({ x: 0, y: 0 });
+      return next;
+    });
   };
 
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (e.touches.length === 2 && pinchDistanceRef.current !== null) {
-      e.preventDefault();
-      const currentDist = getDistance(e.touches);
-      const ratio = currentDist / pinchDistanceRef.current;
-      const nextScale = Math.min(4.5, Math.max(0.75, pinchInitialScaleRef.current * ratio));
-      setScale(nextScale);
-      if (nextScale <= 1) setOffset({ x: 0, y: 0 });
-    } else if (e.touches.length === 1 && panStartRef.current && scale > 1) {
-      e.preventDefault();
-      const dx = e.touches[0].clientX - panStartRef.current.x;
-      const dy = e.touches[0].clientY - panStartRef.current.y;
-      setOffset({
-        x: panStartRef.current.origX + dx,
-        y: panStartRef.current.origY + dy,
-      });
-    }
-  };
-
-  const handleTouchEnd = () => {
-    pinchDistanceRef.current = null;
-    panStartRef.current = null;
-  };
+  if (!activeImg) return null;
 
   return (
     <div
@@ -176,12 +243,11 @@ export function ImageZoomModal() {
         </button>
       </div>
 
-      {/* Image Container with Native-Feel 2-Finger Pinch & 1-Finger Pan */}
+      {/* Image Container with Native-Feel 2-Finger Pinch, 1-Finger Pan, & Desktop Wheel Zoom */}
       <div
+        ref={containerRef}
         className="w-full h-full flex items-center justify-center overflow-hidden p-2 sm:p-4"
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
+        onWheel={handleWheel}
         onClick={(e) => {
           if (e.target === e.currentTarget) setActiveImg(null);
         }}

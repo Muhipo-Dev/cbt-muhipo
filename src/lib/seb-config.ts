@@ -16,6 +16,15 @@ export interface SEBConfigOptions {
   allowSpellCheck?: boolean;
 }
 
+function escapeXml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 export function generateSEBConfigFile(options: SEBConfigOptions): string {
   const {
     startUrl,
@@ -25,6 +34,10 @@ export function generateSEBConfigFile(options: SEBConfigOptions): string {
     allowReload = true,
   } = options;
 
+  const safeStartUrl = escapeXml(startUrl);
+  const safeTitle = escapeXml(title);
+  const safeQuitPassword = escapeXml(quitPassword);
+
   return `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -32,7 +45,7 @@ export function generateSEBConfigFile(options: SEBConfigOptions): string {
     <key>originatorVersion</key>
     <string>SEB_iOS_Android_CBT_MUHIPO</string>
     <key>startURL</key>
-    <string>${startUrl}</string>
+    <string>${safeStartUrl}</string>
     <key>sendBrowserExamKey</key>
     <true/>
     <key>browserExamKey</key>
@@ -80,14 +93,20 @@ export function generateSEBConfigFile(options: SEBConfigOptions): string {
     <key>quitURLConfirm</key>
     <true/>
     <key>hashedQuitPassword</key>
-    <string>${quitPassword}</string>
+    <string>${safeQuitPassword}</string>
     <key>title</key>
-    <string>${title}</string>
+    <string>${safeTitle}</string>
     <key>mobileAllowSingleAppMode</key>
     <true/>
     <key>mobileAllowGuidedAccess</key>
     <true/>
     <key>mobileAllowCustomHeaders</key>
+    <true/>
+    <key>enableAccessibility</key>
+    <true/>
+    <key>allowVoiceOver</key>
+    <true/>
+    <key>mobileAllowAccessibility</key>
     <true/>
     <key>mobileShowSettings</key>
     <false/>

@@ -52,28 +52,93 @@
    IONIC VIEWPORT ACTIVATION (Smartphones & Mobile Handhelds < 768px)
    ========================================================================== */
 @media screen and (max-width: 767.98px) {
-  /* 1. ROOT & BODY ENGINE WITH DESKTOP CURSOR SCROLL PERMISSION */
+  /* 1. ROOT & BODY ENGINE WITH 1-FINGER TOUCH SCROLL & 2-FINGER PINCH ZOOM
+     PENTING: Gunakan overflow-y: visible + overflow-x: clip (dengan fallback hidden)
+     pada html & body agar browser menggunakan native single-viewport scroll
+     (tidak menciptakan double scroll container html vs body yang mematikan geser 1 jari!). */
   html {
-    touch-action: pan-y pinch-zoom;
+    touch-action: manipulation !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
     -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
-    -webkit-overflow-scrolling: touch;
-    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    overflow-y: visible !important;
     overflow-x: hidden !important;
-    height: 100%;
+    overflow-x: clip !important;
+    min-height: 100%;
+    height: auto !important;
     scrollbar-width: thin !important;
     scrollbar-color: rgba(148, 163, 184, 0.4) transparent !important;
   }
 
   body {
-    background-color: transparent !important;
+    background-color: var(--background, #f1f5f9) !important;
     color: var(--ion-text-color) !important;
-    touch-action: pan-y pinch-zoom;
+    touch-action: manipulation !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
     -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
-    overflow-y: visible !important;
-    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch !important;
+    overflow: visible !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
     height: auto !important;
+  }
+
+  @supports (overflow-x: clip) {
+    body {
+      overflow-x: clip !important;
+      overflow-y: visible !important;
+    }
+  }
+
+  /* Khusus Orientasi Portrait Ponsel: Pastikan 1-Jari Scroll Atas-Bawah & Kiri-Kanan (saat Zoom)
+     serta 2-Jari Cubit Layar (Pinch-to-Zoom) tidak pernah terkunci oleh nested scroll container */
+  @media (orientation: portrait) {
+    html {
+      overflow-y: visible !important;
+      overflow-x: hidden !important;
+      overflow-x: clip !important;
+      height: auto !important;
+      touch-action: manipulation !important;
+      touch-action: pan-x pan-y pinch-zoom !important;
+      -webkit-overflow-scrolling: touch !important;
+    }
+
+    body {
+      overflow: visible !important;
+      height: auto !important;
+      touch-action: manipulation !important;
+      touch-action: pan-x pan-y pinch-zoom !important;
+      -webkit-overflow-scrolling: touch !important;
+    }
+
+    @supports (overflow-x: clip) {
+      body {
+        overflow-x: clip !important;
+        overflow-y: visible !important;
+      }
+    }
+
+    main,
+    aside,
+    #cbt-admin-root,
+    #cbt-admin-main,
+    .simas-main-content,
+    [data-slot="main-container"],
+    [data-slot="card"],
+    .simas-metric-panel,
+    .simas-soft-card,
+    .simas-tactile-card,
+    .swiss-panel,
+    .ion-card,
+    .cbt-card,
+    [contenteditable="true"] {
+      touch-action: manipulation !important;
+      touch-action: pan-x pan-y pinch-zoom !important;
+    }
   }
 
   /* Universal Custom Pointer Scrollbar for Desktop Testing on Mobile Viewport */
@@ -266,27 +331,37 @@
     vertical-align: middle !important;
   }
 
-  /* Scrollable Table Containers (Tabel admin & guru, bukan teks soal ujian) */
-  table.w-full,
+  /* Scrollable Table Containers (Tabel admin & guru, bukan teks soal ujian)
+     Gunakan touch-action: manipulation + pan-x pan-y pinch-zoom agar di ponsel portrait gesture 1 jari
+     naik-turun di atas tabel tetap menggulir halaman utama, kiri-kanan menggulir tabel, dan 2 jari zoom! */
+  .overflow-x-auto:has(table),
   [data-slot="table-container"],
   .ion-scroll-view,
   .mobile-scroll-container {
     overflow-x: auto !important;
     -webkit-overflow-scrolling: touch !important;
     overscroll-behavior-x: contain !important;
-    border-radius: 14px !important;
-    border: 1px solid var(--ion-card-border) !important;
+    touch-action: manipulation !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
     scrollbar-width: thin !important;
     scrollbar-color: rgba(148, 163, 184, 0.4) transparent !important;
+  }
+
+  [data-slot="table-container"],
+  .ion-scroll-view,
+  .mobile-scroll-container {
+    border-radius: 14px !important;
+    border: 1px solid var(--ion-card-border) !important;
     margin-bottom: 0.625rem !important;
   }
 
-  /* Table Action Buttons */
+  /* Table Action Buttons (Ergonomis untuk Admin & Guru di ponsel, tidak memotong teks) */
   td button,
   td .button {
-    min-height: 30px !important;
-    height: 30px !important;
-    padding: 0 0.5rem !important;
+    min-height: 36px !important;
+    height: auto !important;
+    min-width: 36px !important;
+    padding: 0.35rem 0.625rem !important;
     border-radius: 8px !important;
     font-size: 0.75rem !important;
     font-weight: 600 !important;
@@ -316,7 +391,7 @@
     border-radius: 10px !important;
   }
 
-  /* 7. UNIVERSAL SEARCHBARS & FILTER CONTROLS (Seluruh Modul & Fitur) */
+  /* 7. UNIVERSAL SEARCHBARS & FILTER CONTROLS (Seluruh Modul Admin & Guru — Wrap rapi di ponsel sempit) */
   .flex.items-center.gap-2:has(input),
   .flex.items-center.gap-2\.5:has(input),
   .flex.items-center.gap-3:has(input),
@@ -326,6 +401,7 @@
   [data-slot="table-search-bar"] {
     display: flex !important;
     flex-direction: row !important;
+    flex-wrap: wrap !important;
     align-items: center !important;
     gap: 0.5rem !important;
     width: 100% !important;
@@ -345,7 +421,7 @@
     position: relative !important;
   }
 
-  /* Filter & Action Buttons next to Searchbar */
+  /* Filter & Action Buttons next to Searchbar (Standar 44px Apple HIG / Material) */
   .flex.items-center.gap-2:has(input) button,
   .flex.items-center.gap-2\.5:has(input) button,
   .flex.items-center.gap-3:has(input) button,
@@ -353,9 +429,9 @@
   .flex.flex-col.sm\:flex-row.gap-2:has(input) button,
   .flex.flex-col.sm\:flex-row.gap-3:has(input) button {
     flex-shrink: 0 !important;
-    min-height: 42px !important;
-    height: 42px !important;
-    min-width: 42px !important;
+    min-height: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
     border-radius: 12px !important;
     box-sizing: border-box !important;
     display: inline-flex !important;
@@ -368,13 +444,13 @@
   select,
   textarea {
     font-size: 16px !important;
-    min-height: 42px !important;
+    min-height: 44px !important;
     border-radius: 8px !important;
     box-sizing: border-box !important;
   }
 
-  /* 9. MODALS & SHEETS (Kecualikan Fullscreen Lightbox ImageZoomModal) */
-  [role="dialog"]:not(#cbt-image-zoom-lightbox) {
+  /* 9. MODALS & SHEETS (Kecualikan Fullscreen Lightbox & Fullscreen Backdrop Overlays seperti SecurityLockModal) */
+  [role="dialog"]:not(#cbt-image-zoom-lightbox):not(.fixed.inset-0) {
     max-width: 95vw !important;
     width: 95vw !important;
     border-radius: 12px !important;
@@ -385,12 +461,12 @@
     box-sizing: border-box !important;
   }
 
-  /* 10. GRID UNIFORMITY (Auto-Fit Fluid Grid) */
+  /* 10. GRID UNIFORMITY (Auto-Fit Fluid Grid - Aman untuk ponsel 320px ke atas) */
   .grid-cols-1.sm\:grid-cols-2.lg\:grid-cols-4,
   .grid-cols-1.md\:grid-cols-2.lg\:grid-cols-3,
   .grid-cols-1.md\:grid-cols-3.lg\:grid-cols-4 {
     display: grid !important;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)) !important;
+    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)) !important;
     gap: 0.75rem !important;
   }
 

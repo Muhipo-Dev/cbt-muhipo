@@ -148,7 +148,8 @@ class CBTSecurityAudio {
   private activeUtterance: SpeechSynthesisUtterance | null = null;
 
   /**
-   * Memilih suara Bahasa Indonesia paling natural & berwibawa untuk jenjang SMA
+   * Memilih suara Bahasa Indonesia OFFLINE LOKAL (localService === true) sebagai prioritas utama
+   * agar peringatan suara keamanan tetap 100% bekerja di LAN sekolah tanpa koneksi internet!
    */
   private resolveBestIndonesianVoice(): SpeechSynthesisVoice | null {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
@@ -156,30 +157,25 @@ class CBTSecurityAudio {
       const voices = window.speechSynthesis.getVoices() || [];
       if (voices.length === 0) return this.cachedIndonesianVoice;
 
-      // Urutan prioritas suara Bahasa Indonesia berkualitas tinggi lintas OS (Windows, Android, iOS/macOS, Chrome)
-      const preferredKeywords = ['gadis', 'ardi', 'google bahasa indonesia', 'damayanti', 'indonesia'];
-      for (const kw of preferredKeywords) {
-        const match = voices.find(
-          (v) =>
-            (v.lang.toLowerCase().startsWith('id') || v.lang.toLowerCase().startsWith('in')) &&
-            v.name.toLowerCase().includes(kw)
-        );
-        if (match) {
-          this.cachedIndonesianVoice = match;
-          return match;
-        }
+      const isIdVoice = (v: SpeechSynthesisVoice) => {
+        const lang = (v.lang || '').toLowerCase();
+        const name = (v.name || '').toLowerCase();
+        return lang.startsWith('id') || lang.startsWith('in-id') || name.includes('indonesia');
+      };
+      const isOfflineLocal = (v: SpeechSynthesisVoice) =>
+        Boolean(v.localService) && !/\bonline\b|\bcloud\b|\bnetwork\b/i.test(v.name || '');
+
+      const localIdVoices = voices.filter((v) => isIdVoice(v) && isOfflineLocal(v));
+      if (localIdVoices.length > 0) {
+        const preferredLocal =
+          localIdVoices.find((v) => /andika|damayanti|gadis|ardi|local|samsung/i.test(v.name)) ||
+          localIdVoices[0];
+        this.cachedIndonesianVoice = preferredLocal;
+        return preferredLocal;
       }
 
-      const anyIdVoice = voices.find(
-        (v) =>
-          v.lang.toLowerCase().startsWith('id') ||
-          v.lang.toLowerCase().startsWith('in-id') ||
-          v.name.toLowerCase().includes('indonesia')
-      );
-      if (anyIdVoice) {
-        this.cachedIndonesianVoice = anyIdVoice;
-        return anyIdVoice;
-      }
+      // Jika tidak ada suara id-ID lokal, jangan paksa voice cloud (yang akan gagal/hang di LAN offline)
+      return null;
     } catch {}
     return this.cachedIndonesianVoice;
   }
@@ -436,14 +432,18 @@ export async function requestUniversalFullscreen(element?: HTMLElement): Promise
 }
 
 /**
- * Mengunci tombol-tombol sistem (Escape, Fullscreen exit, dll) menggunakan Chrome Keyboard Lock API
+ * Mengunci tombol keluar fullscreen (Escape, F11) menggunakan Chrome Keyboard Lock API.
+ * PENTING (Aksesibilitas Tuna Netra):
+ * Jangan mengunci Tab, AltLeft/AltRight, maupun MetaLeft/MetaRight agar navigasi keyboard
+ * serta fitur bawaan Windows (Narrator: Win+Ctrl+Enter, Magnifier: Win++/-, High Contrast)
+ * dan screen reader (NVDA, JAWS, ChromeVox) tetap berfungsi penuh.
  */
 export async function enableChromeKeyboardLock(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   try {
     const nav: any = navigator;
     if (nav.keyboard && typeof nav.keyboard.lock === 'function') {
-      await nav.keyboard.lock(['Escape', 'F11', 'Tab', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight']);
+      await nav.keyboard.lock(['Escape', 'F11']);
       return true;
     }
   } catch {
@@ -530,8 +530,23 @@ export function setupExamKeyboardLockdown(onViolation?: (keyCombo: string) => vo
     const isCtrl = e.ctrlKey;
     const isAlt = e.altKey;
 
-    // 0. Izinkan eksplisit navigasi Scroll & Zoom standar (Panah Atas/Bawah, PageUp/Down, Ctrl + +/-/0 untuk Zoom)
-    if ((isCtrl || isCmd) && ['+', '-', '=', '_', '0'].includes(e.key)) {
+    // 0. Izinkan eksplisit navigasi aksesibilitas, Screen Reader, Windows Narrator, Magnifier, & Chrome Accessibility:
+    //    - Zoom standar (Ctrl/Cmd + +/-/0)
+    //    - Navigasi keyboard & screen reader (Tab, Panah, Space, Enter, Home/End/PageUp/Down, CapsLock, Insert, F7 Caret Browsing)
+    //    - Windows Narrator (Win+Ctrl+Enter, CapsLock/Insert + tombol), Windows Magnifier (Win++/-/=/Esc),
+    //      Windows Accessibility/High Contrast/Color Filters (Win+U, Win+Ctrl+C, Win+Ctrl+N, Win+Ctrl+M, Alt+Shift+PrintScreen),
+    //      ChromeVox (Ctrl+Alt+Z), serta tombol Ctrl tunggal (menghentikan suara NVDA/JAWS/Narrator).
+    if (
+      ((isCtrl || isCmd) && ['+', '-', '=', '_', '0'].includes(e.key)) ||
+      e.key === 'F7' ||
+      e.key === 'CapsLock' ||
+      e.key === 'Insert' ||
+      e.key === 'Tab' ||
+      (isCtrl && isAlt && e.key.toLowerCase() === 'z') ||
+      (isCmd && isCtrl && ['Enter', 'c', 'C', 'n', 'N', 'm', 'M'].includes(e.key)) ||
+      (isCmd && ['+', '-', '=', '_', 'Escape', 'u', 'U'].includes(e.key)) ||
+      (isAlt && e.shiftKey && (e.key === 'PrintScreen' || e.code === 'PrintScreen'))
+    ) {
       return;
     }
 
@@ -544,8 +559,12 @@ export function setupExamKeyboardLockdown(onViolation?: (keyCombo: string) => vo
       e.code === 'Escape' ||
       ((isCtrl || isCmd) && e.key.toLowerCase() === 'r')
     ) {
-      // Jika sedang membuka modal zoom gambar, Escape menutup modal zoom tanpa sanksi
-      if ((e.key === 'Escape' || e.code === 'Escape') && document.getElementById('cbt-image-zoom-lightbox')) {
+      // Jika sedang membuka modal internal (zoom gambar, daftar soal, konfirmasi selesai), Escape menutup modal tanpa sanksi
+      if (
+        (e.key === 'Escape' || e.code === 'Escape') &&
+        (document.getElementById('cbt-image-zoom-lightbox') ||
+          document.querySelector('[data-cbt-dismissible-modal="true"]'))
+      ) {
         return;
       }
       e.preventDefault();
@@ -630,10 +649,10 @@ export function setupExamKeyboardLockdown(onViolation?: (keyCombo: string) => vo
       return false;
     }
 
-    // 7. Cmd+Tab / Windows Key
-    if (e.key === 'Meta' || e.key === 'OS') {
-      onViolation?.('Penggunaan tombol menu sistem terdeteksi selama pelaksanaan ujian.');
-    }
+    // 7. Tombol Meta / Windows tunggal tidak lagi langsung dianggap pelanggaran
+    //    agar pengguna tuna netra tetap dapat menekan pintasan Windows Narrator (Win+Ctrl+Enter),
+    //    Magnifier (Win++/-), maupun Ease of Access (Win+U).
+    //    Perpindahan jendela/aplikasi nyata tetap diawasi oleh visibilitychange & window blur.
   };
 
   window.addEventListener('keydown', handleKeyDown, { capture: true });
@@ -724,6 +743,8 @@ export function setupAntiScreenshotAndRecording(onViolation?: (detail: string) =
   }
 
   const handlePrintScreen = (e: KeyboardEvent) => {
+    // Izinkan Alt+Shift+PrintScreen (pintasan bawaan Windows High Contrast Mode untuk aksesibilitas)
+    if (e.altKey && e.shiftKey) return;
     if (e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44) {
       e.preventDefault();
       e.stopPropagation();

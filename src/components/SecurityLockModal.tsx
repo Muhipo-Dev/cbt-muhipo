@@ -71,18 +71,23 @@ export function SecurityLockModal({
   const isMobileOrTablet = deviceInfo?.isMobile || deviceInfo?.isTablet;
 
   return (
-    <div className="fixed inset-0 bg-slate-950/75 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="security-lock-title"
+      className="fixed inset-0 bg-slate-950/75 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain"
+    >
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-lg w-full p-5 sm:p-6 shadow-xl space-y-4 text-left text-slate-800 dark:text-slate-100 my-auto">
         <div className="flex items-start gap-3 border-b border-slate-200 dark:border-slate-800 pb-3.5">
           <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 flex items-center justify-center shrink-0">
-            <Lock className="w-5 h-5" />
+            <Lock className="w-5 h-5" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              {isMobileOrTablet ? <Smartphone className="w-3.5 h-3.5 shrink-0" /> : <Laptop className="w-3.5 h-3.5 shrink-0" />}
+              {isMobileOrTablet ? <Smartphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> : <Laptop className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
               <span className="truncate">{deviceInfo?.deviceName || 'Perangkat Terdeteksi'}</span>
             </div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white mt-0.5">
+            <h2 id="security-lock-title" className="text-base sm:text-lg font-bold text-slate-900 dark:text-white mt-0.5">
               Tata Tertib &amp; Penguncian Layar Ujian
             </h2>
           </div>
@@ -121,7 +126,7 @@ export function SecurityLockModal({
             <div>
               <b className="text-slate-900 dark:text-white">3. Aksesibilitas Layar &amp; Integritas Akademik:</b>
               <span className="text-slate-600 dark:text-slate-400 block text-[11px] mt-0.5 leading-relaxed">
-                Peserta <b>tetap dapat menyentuh layar, menggulir halaman, serta memperbesar tampilan soal dengan dua jari</b>. Fitur salin-tempel, seleksi teks, dan tangkapan layar dinonaktifkan (batas toleransi <b>5 kali pelanggaran</b>). Mode layar penuh berakhir otomatis setelah seluruh soal selesai dikumpulkan.
+                Peserta <b>tetap dapat menggunakan Windows Narrator, NVDA/JAWS, Chrome Accessibility, navigasi keyboard (Tab/Panah), serta memperbesar tampilan soal</b>. Fitur salin-tempel dan tangkapan layar dinonaktifkan (batas toleransi <b>5 kali pelanggaran</b>). Mode layar penuh berakhir otomatis setelah seluruh soal selesai dikumpulkan.
               </span>
             </div>
           </div>

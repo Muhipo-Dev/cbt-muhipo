@@ -512,7 +512,7 @@ export default function ProktorPage() {
   const activeBg = settings.backgroundUrl || '/muhipo-log.jpg';
 
   return (
-    <div className="min-h-screen relative text-slate-900 dark:text-slate-100 flex flex-col justify-between bg-slate-100 dark:bg-slate-950 selection:bg-cyan-500 selection:text-white transition-colors duration-300 overflow-x-hidden">
+    <div className="min-h-screen relative text-slate-900 dark:text-slate-100 flex flex-col justify-between bg-slate-100 dark:bg-slate-950 selection:bg-cyan-500 selection:text-white transition-colors duration-300 overflow-x-clip">
       {/* Background Flat Kontras Tinggi (Ultra Cepat & Ringan) */}
       <div className="fixed inset-0 -z-30 w-full h-full bg-slate-100 dark:bg-slate-950 pointer-events-none" />
 

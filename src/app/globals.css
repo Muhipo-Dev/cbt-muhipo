@@ -145,6 +145,14 @@ html {
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  overflow-x: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
+  min-height: 100%;
+  height: auto;
+  touch-action: manipulation;
+  touch-action: pan-x pan-y pinch-zoom;
+  -webkit-overflow-scrolling: touch;
 }
 
 body {
@@ -152,18 +160,35 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
   transition: background-color 0.2s ease, color 0.2s ease;
-  overflow-x: hidden;
-  overflow-y: visible;
-  touch-action: pan-y pinch-zoom;
+  overflow: visible;
+  min-height: 100vh;
+  min-height: 100dvh;
+  height: auto;
+  touch-action: manipulation;
+  touch-action: pan-x pan-y pinch-zoom;
   -webkit-overflow-scrolling: touch;
+}
+
+@supports (overflow-x: clip) {
+  body {
+    overflow-x: clip;
+    overflow-y: visible;
+  }
 }
 
 /* =========================================================================
    ATURAN MUTLAK UI/UX: TOUCH TARGET, MOMENTUM SCROLLING, & PINCH ZOOM
+   - 1 jari: geser/scroll alami pada native root viewport (tanpa nested scroll trap)
+   - 2 jari: cubit layar untuk zoom (pinch-zoom), dengan fallback universal `manipulation`
    ========================================================================= */
-/* Target sentuh ergonomis (minimal 44px x 44px) untuk semua tombol interaktif */
+/* Target sentuh ergonomis (minimal 44px x 44px) untuk semua tombol interaktif.
+   Gunakan touch-action: manipulation (yang secara standar setara dengan pan-x pan-y pinch-zoom
+   tanpa delay double-tap zoom 300ms), sehingga geser 1 jari (scroll atas/bawah/kiri/kanan)
+   dan cubit 2 jari (pinch-to-zoom) tetap aktif meskipun jari menyentuh kartu opsi atau tombol! */
 button,
 [role="button"],
+[role="radio"],
+[role="checkbox"],
 a,
 input[type="button"],
 input[type="submit"],
@@ -172,21 +197,41 @@ input[type="submit"],
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Memastikan konten scrolling memiliki momentum alami yang responsif di touchscreen */
+/* Memastikan konten scrolling memiliki momentum alami yang responsif di touchscreen.
+   PENTING: Jangan pasang overscroll-behavior: contain pada <main> yang bukan scroll container,
+   agar gesture scroll 1 jari terus mengalir lancar ke root viewport di ponsel! */
 .custom-scrollbar,
-.overflow-y-auto,
+.overflow-y-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  touch-action: manipulation;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+
 .overflow-x-auto,
+.mobile-scroll-container {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  scrollbar-width: thin;
+  touch-action: manipulation;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+
 main,
 [data-slot="main-container"] {
   -webkit-overflow-scrolling: touch;
-  scrollbar-gutter: stable;
+  touch-action: manipulation;
+  touch-action: pan-x pan-y pinch-zoom;
 }
 
 /* Image Zoom & Media Container Touch Optimization */
 .cbt-zoomable-media,
 .prose img,
 .cbt-exam-lockdown img {
-  touch-action: pan-y pinch-zoom;
+  touch-action: manipulation;
+  touch-action: pan-x pan-y pinch-zoom;
   cursor: zoom-in;
   transition: transform 0.15s ease-out;
 }
@@ -428,15 +473,96 @@ bdi,
   color: #f8fafc;
 }
 
-/* Reset & Hapus semua frame border / box-border di dalam konten soal dan opsi jawaban,
-   tetapi JANGAN PERNAH merusak garis pecahan (.frac-line), garis atap akar (.sqrt-line, .hide-tail svg),
-   vlist, atau SVG matematika mandiri (.inline-math-svg) */
-.prose *:not(.katex):not(.katex *):not(.inline-math-svg):not(.inline-math-svg *),
-.prose > *:not(.katex):not(.inline-math-svg):not(.cbt-ai-math-compound) {
+/* Reset & Hapus frame border / box-border liar dari copy-paste Word di dalam konten soal dan opsi jawaban,
+   tetapi JANGAN PERNAH merusak:
+   - garis pecahan & akar KaTeX (.katex, .frac-line, .sqrt-line) maupun SVG matematika mandiri (.inline-math-svg)
+   - tabel data soal (Ekonomi/Akuntansi, Kimia, Fisika, Biologi, Geografi: table, thead, tbody, tr, th, td)
+   - blok kode Informatika (pre, code) serta kutipan/garis pemisah (blockquote, hr) */
+.prose *:not(.katex):not(.katex *):not(.inline-math-svg):not(.inline-math-svg *):not(table):not(thead):not(tbody):not(tfoot):not(tr):not(th):not(td):not(pre):not(code):not(blockquote):not(hr),
+.prose > *:not(.katex):not(.inline-math-svg):not(.cbt-ai-math-compound):not(table):not(pre):not(blockquote):not(hr) {
   border: none !important;
   outline: none !important;
   box-shadow: none !important;
   background-color: transparent !important;
+}
+
+/* Styling tabel soal di dalam .prose (Akuntansi, Ekonomi, Kimia, Fisika, Biologi, dsb.) agar garis & header tetap tajam */
+.prose table {
+  border-collapse: collapse !important;
+  width: 100%;
+  margin: 0.75rem 0;
+  border: 1px solid #94a3b8 !important;
+  display: block;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.prose th,
+.prose td {
+  border: 1px solid #94a3b8 !important;
+  padding: 0.45rem 0.65rem;
+  vertical-align: top;
+}
+
+.prose th {
+  background-color: rgba(241, 245, 249, 0.9) !important;
+  font-weight: 700;
+}
+
+.dark .prose table,
+.dark .prose th,
+.dark .prose td {
+  border-color: #475569 !important;
+}
+
+.dark .prose th {
+  background-color: rgba(30, 41, 59, 0.85) !important;
+  color: #f8fafc;
+}
+
+/* Styling blok kode Informatika/TIK di dalam .prose */
+.prose pre {
+  border: 1px solid #cbd5e1 !important;
+  background-color: rgba(241, 245, 249, 0.9) !important;
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875em;
+  margin: 0.625rem 0;
+}
+
+.prose code {
+  background-color: rgba(226, 232, 240, 0.75) !important;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.prose pre code {
+  background-color: transparent !important;
+  padding: 0;
+}
+
+.dark .prose pre {
+  border-color: #334155 !important;
+  background-color: rgba(15, 23, 42, 0.9) !important;
+  color: #e2e8f0;
+}
+
+.dark .prose code {
+  background-color: rgba(30, 41, 59, 0.9) !important;
+  color: #e2e8f0;
+}
+
+.prose blockquote {
+  border-left: 3px solid #3b82f6 !important;
+  padding-left: 0.85rem;
+  margin: 0.625rem 0;
+  color: inherit;
+  opacity: 0.92;
 }
 
 /* Pastikan SVG akar internal KaTeX (.katex .sqrt svg) & garis vinculum (.sqrt-line, .overline-line, .frac-line)
@@ -573,7 +699,7 @@ bdi,
 }
 
 /* Matikan backdrop blur & efek berat di layar mobile (<768px) pada card dan header agar rendering 60 FPS lancar */
-@media screen and (max-width: 768px) {
+@media screen and (max-width: 767.98px) {
   header,
   .mobile-appbar,
   .simas-tactile-card,
@@ -626,51 +752,67 @@ img {
   content-visibility: auto;
 }
 
-/* CSS Content Visibility & Containment untuk render hemat CPU/GPU di perangkat entry-level */
-.prose img,
-.prose table,
-.cbt-card,
-.simas-soft-card {
+/* CSS Content Visibility & Containment untuk render hemat CPU/GPU di perangkat entry-level.
+   PENTING: Jangan terapkan content-visibility: auto pada kartu penuh (.cbt-card, .simas-soft-card)
+   karena di Android WebView & Chrome Mobile hal tersebut mengacaukan kalkulasi scrollHeight
+   dan menghentikan momentum scroll 1 jari secara tiba-tiba. Cukup terapkan pada media gambar di luar layar. */
+.prose img {
   content-visibility: auto;
-  contain-intrinsic-size: 0 120px;
+  contain-intrinsic-size: auto 120px;
 }
 
 /* ==========================================================================
    MOBILE & TABLET OPTIMIZATION (Android WebView & iOS Safari / Chrome iOS)
    - Mencegah double tap zoom delay
    - Mencegah elastic overscroll / pull-to-refresh reload tak sengaja di iOS Safari
-   - Mengizinkan gesture sentuh dan scroll normal di layar sentuh
+   - Mengizinkan gesture sentuh 1 jari (scroll segala arah) dan 2 jari (pinch-zoom)
    - Mencegah callout menu teks context tak sengaja saat sentuh tombol di WebView & iOS
    - Mencegah visual jitter pada scroll dan form focus di Android & iOS
    ========================================================================== */
-@media screen and (max-width: 768px) {
+@media screen and (max-width: 767.98px) {
   html {
     -webkit-tap-highlight-color: transparent;
     text-size-adjust: 100%;
     -webkit-text-size-adjust: 100%;
-    touch-action: pan-y pinch-zoom;
+    touch-action: manipulation;
+    touch-action: pan-x pan-y pinch-zoom;
     -webkit-overflow-scrolling: touch;
-    overflow-y: auto;
-    height: 100%;
+    overflow-x: hidden;
+    overflow-x: clip;
+    overflow-y: visible;
+    min-height: 100%;
+    height: auto;
   }
 
   body {
     -webkit-tap-highlight-color: transparent;
     text-size-adjust: 100%;
     -webkit-text-size-adjust: 100%;
-    touch-action: pan-y pinch-zoom;
-    overflow-y: visible;
+    touch-action: manipulation;
+    touch-action: pan-x pan-y pinch-zoom;
+    -webkit-overflow-scrolling: touch;
+    overflow: visible;
+    min-height: 100vh;
+    min-height: 100dvh;
     height: auto;
   }
 
-  /* Optimalisasi form & input pada Android WebView */
+  @supports (overflow-x: clip) {
+    body {
+      overflow-x: clip;
+      overflow-y: visible;
+    }
+  }
+
+  /* Optimalisasi form & input pada Android WebView & iOS Safari */
   input, select, textarea {
     font-size: 16px !important; /* Mencegah auto-zoom yang tidak diinginkan di mobile browser */
-    touch-action: auto !important;
+    touch-action: manipulation;
+    touch-action: pan-x pan-y pinch-zoom;
   }
 
   /* Universal touch-friendly buttons & interactive elements */
-  button, [role="button"], a, input[type="button"], input[type="submit"] {
+  button, [role="button"], [role="radio"], [role="checkbox"], a, input[type="button"], input[type="submit"] {
     touch-action: manipulation;
     cursor: pointer;
   }
@@ -757,40 +899,68 @@ header img,
    - WAJIB MENGIZINKAN: Touchscreen, Scroll lancar, Zoom, dan Cubit Layar (Pinch-Zoom)
    ========================================================================== */
 html:fullscreen,
-html:-webkit-full-screen,
-html.cbt-exam-active {
+html:-webkit-full-screen {
   overflow-y: auto !important;
   overflow-x: hidden !important;
+  overflow-x: clip !important;
   height: 100% !important;
   -webkit-overflow-scrolling: touch !important;
   overscroll-behavior-x: none !important;
-  touch-action: pan-y pinch-zoom !important;
+  touch-action: manipulation !important;
+  touch-action: pan-x pan-y pinch-zoom !important;
+}
+
+html.cbt-exam-active {
+  overflow-y: visible;
+  overflow-x: hidden;
+  overflow-x: clip;
+  min-height: 100%;
+  height: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: none;
+  touch-action: manipulation;
+  touch-action: pan-x pan-y pinch-zoom;
 }
 
 :fullscreen body,
 :-webkit-full-screen body,
 body.cbt-exam-active {
-  overflow-y: visible !important;
-  overflow-x: hidden !important;
+  overflow: visible !important;
   height: auto !important;
   min-height: 100vh !important;
   min-height: 100dvh !important;
   overscroll-behavior-x: none !important;
-  touch-action: pan-y pinch-zoom !important;
+  touch-action: manipulation !important;
+  touch-action: pan-x pan-y pinch-zoom !important;
+}
+
+@supports (overflow-x: clip) {
+  :fullscreen body,
+  :-webkit-full-screen body,
+  body.cbt-exam-active {
+    overflow-x: clip !important;
+    overflow-y: visible !important;
+  }
+}
+
+.cbt-exam-lockdown {
+  touch-action: manipulation;
+  touch-action: pan-x pan-y pinch-zoom;
 }
 
 .cbt-exam-lockdown,
-.cbt-exam-lockdown * {
+.cbt-exam-lockdown *:not(#cbt-image-zoom-lightbox):not(#cbt-image-zoom-lightbox *) {
   -webkit-user-select: none !important;
   -moz-user-select: none !important;
   -ms-user-select: none !important;
   user-select: none !important;
   -webkit-touch-callout: none !important;
-  touch-action: pan-y pinch-zoom;
 }
 
 .cbt-exam-lockdown button,
 .cbt-exam-lockdown [role="button"],
+.cbt-exam-lockdown [role="radio"],
+.cbt-exam-lockdown [role="checkbox"],
 .cbt-exam-lockdown a {
   touch-action: manipulation !important;
 }
@@ -798,12 +968,12 @@ body.cbt-exam-active {
 .cbt-exam-lockdown input,
 .cbt-exam-lockdown select,
 .cbt-exam-lockdown textarea {
-  -webkit-user-select: none !important;
-  -moz-user-select: none !important;
-  -ms-user-select: none !important;
-  user-select: none !important;
+  -webkit-user-select: text !important;
+  -moz-user-select: text !important;
+  -ms-user-select: text !important;
+  user-select: text !important;
   -webkit-touch-callout: none !important;
-  touch-action: pan-y pinch-zoom !important;
+  touch-action: manipulation !important;
 }
 
 .cbt-exam-lockdown ::selection {
@@ -815,6 +985,7 @@ body.cbt-exam-active {
   -webkit-user-drag: none !important;
   user-drag: none !important;
   pointer-events: auto !important;
+  touch-action: manipulation !important;
   touch-action: pan-x pan-y pinch-zoom !important;
 }
 
@@ -856,5 +1027,35 @@ html.android-kiosk-webview *:not(input):not(textarea):not([contenteditable="true
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: 0px;
   padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* ==========================================================================
+   AKSESIBILITAS TUNA NETRA, KEYBOARD NAVIGATION & WINDOWS HIGH CONTRAST
+   - Indikator fokus jelas (:focus-visible) untuk navigasi Tab, Windows Narrator,
+     NVDA, JAWS, dan ChromeVox
+   - Dukungan penuh Windows High Contrast Mode (forced-colors: active)
+   ========================================================================== */
+:where(button, a, input, select, textarea, [role="button"], [role="radio"], [role="checkbox"], [tabindex]):focus-visible {
+  outline: 3px solid #2563eb !important;
+  outline-offset: 2px !important;
+}
+
+@media (forced-colors: active) {
+  button,
+  [role="button"],
+  [role="radio"],
+  [role="checkbox"],
+  input,
+  select,
+  textarea {
+    border: 1px solid ButtonText !important;
+  }
+
+  [aria-checked="true"],
+  [aria-pressed="true"],
+  [aria-current="step"] {
+    outline: 3px solid Highlight !important;
+    outline-offset: 1px !important;
+  }
 }
 

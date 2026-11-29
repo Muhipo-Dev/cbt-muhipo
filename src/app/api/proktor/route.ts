@@ -1,9 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser, hashPassword } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { recordAdminAuditLog } from '@/lib/admin-audit';
 import { runAIProctorAnalysis } from '@/lib/pythonBridge';
 import { getCalibratedServerNow, computeAccurateExamRemainingSeconds } from '@/lib/exam-time';
 import { evaluateExamSubmissionItems } from '@/lib/cbt-scoring';
+
+// Cache snapshot monitoring proktor selama 4 detik agar 10 perangkat admin monitoring serentak
+// berbagi 1 query DB & 1 komputasi AI Proctor tanpa membebani server ujian 790 siswa.
+const PROKTOR_SNAPSHOT_TTL_MS = 4_000;
+const globalProktorCache = globalThis as unknown as {
+  __cbtProktorCache?: Map<string, { payload: any; expiresAt: number }>;
+};
+const proktorSnapshotCache =
+  globalProktorCache.__cbtProktorCache ?? new Map<string, { payload: any; expiresAt: number }>();
+globalProktorCache.__cbtProktorCache = proktorSnapshotCache;
+
+function invalidateProktorCache() {
+  proktorSnapshotCache.clear();
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -131,6 +146,16 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    const cacheKey = `${user.role === 'GURU' ? user.userId : 'STAFF'}:${ujianId || 'AUTO'}:${filterHari || ''}`;
+    const nowCacheMs = Date.now();
+    const cachedSnapshot = proktorSnapshotCache.get(cacheKey);
+    if (cachedSnapshot && cachedSnapshot.expiresAt > nowCacheMs) {
+      return NextResponse.json({
+        success: true,
+        data: cachedSnapshot.payload,
+      });
+    }
+
     const now = await getCalibratedServerNow();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
     const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
@@ -188,19 +213,47 @@ export async function GET(request: NextRequest) {
       const peserta = await prisma.pesertaUjian.findMany({
         where: { ujianId: activeUjian.id },
         include: {
-          siswa: { include: { kelas: true } },
-          jawabanPeserta: {
+          siswa: {
             select: {
-              jawabanDipilih: true,
+              id: true,
+              nomorPeserta: true,
+              username: true,
+              name: true,
+              plainPassword: true,
+              kelas: { select: { nama: true } },
             },
           },
           logs: {
-            take: 20,
+            take: 10,
             orderBy: { createdAt: 'desc' },
+            select: {
+              id: true,
+              aktivitas: true,
+              detail: true,
+              createdAt: true,
+            },
           },
         },
         orderBy: { siswa: { name: 'asc' } },
       });
+
+      // Hitung jumlah jawaban terisi per peserta menggunakan SQL GROUP BY ringan (bukan tarik 39.500 baris teks jawaban ke memori!)
+      const pesertaIds = peserta.map((p) => p.id);
+      const answerCountMap = new Map<string, number>();
+      if (pesertaIds.length > 0) {
+        const groupedCounts = await prisma.jawabanPeserta.groupBy({
+          by: ['pesertaUjianId'],
+          where: {
+            pesertaUjianId: { in: pesertaIds },
+            jawabanDipilih: { notIn: ['', '[]', '{}'] },
+            NOT: { jawabanDipilih: null },
+          },
+          _count: { _all: true },
+        });
+        groupedCounts.forEach((g) => {
+          answerCountMap.set(g.pesertaUjianId, g._count._all);
+        });
+      }
 
       pesertaList = peserta.map((p) => {
         const violationLogs = p.logs.filter((l) =>
@@ -215,11 +268,7 @@ export async function GET(request: NextRequest) {
           ].includes(l.aktivitas)
         );
 
-        const validAnswerCount = p.jawabanPeserta.filter((j) => {
-          if (!j || !j.jawabanDipilih) return false;
-          const val = j.jawabanDipilih.trim();
-          return Boolean(val && val !== '[]' && val !== '{}');
-        }).length;
+        const validAnswerCount = answerCountMap.get(p.id) || 0;
 
         const liveSisaDetik = computeAccurateExamRemainingSeconds({
           now,
@@ -291,14 +340,21 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    const responsePayload = {
+      ujianList,
+      activeUjian,
+      pesertaList,
+      aiProctor: aiProctorAnalysis,
+    };
+
+    proktorSnapshotCache.set(cacheKey, {
+      payload: responsePayload,
+      expiresAt: Date.now() + PROKTOR_SNAPSHOT_TTL_MS,
+    });
+
     return NextResponse.json({
       success: true,
-      data: {
-        ujianList,
-        activeUjian,
-        pesertaList,
-        aiProctor: aiProctorAnalysis,
-      },
+      data: responsePayload,
     });
   } catch (error: any) {
     console.error('Proktor GET error:', error);
@@ -315,6 +371,8 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const { action } = body;
+    // Setiap aksi perubahan status proktor langsung menginvalidasi cache snapshot agar dashboard real-time
+    invalidateProktorCache();
 
     if (action === 'RESET_PASSWORD' || action === 'CHANGE_PASSWORD') {
       const { siswaId, userId, id, pesertaUjianId, newPassword } = body;
@@ -541,52 +599,58 @@ export async function POST(request: NextRequest) {
         modePenilaian: (pesertaUjian.ujian as any).modePenilaian,
       });
 
-      for (const item of gradeSummary.updates) {
-        if (item.jawabanId) {
-          await prisma.jawabanPeserta.update({
-            where: { id: item.jawabanId },
-            data: {
-              isBenar: item.isBenar,
-              skor: item.skor,
-              ...(item.catatanKoreksi !== undefined ? { catatanKoreksi: item.catatanKoreksi } : {}),
-            },
-          });
-        } else {
-          await prisma.jawabanPeserta.create({
-            data: {
+      const forceFinishOps: any[] = gradeSummary.updates.map((item) =>
+        prisma.jawabanPeserta.upsert({
+          where: {
+            pesertaUjianId_soalId: {
               pesertaUjianId,
               soalId: item.soalId,
-              jawabanDipilih: item.jawabanDipilih || '',
-              raguRagu: false,
-              isBenar: item.isBenar,
-              skor: item.skor,
-              catatanKoreksi: item.catatanKoreksi ?? null,
             },
-          });
-        }
-      }
+          },
+          update: {
+            isBenar: item.isBenar,
+            skor: item.skor,
+            ...(item.catatanKoreksi !== undefined ? { catatanKoreksi: item.catatanKoreksi } : {}),
+          },
+          create: {
+            pesertaUjianId,
+            soalId: item.soalId,
+            jawabanDipilih: item.jawabanDipilih || '',
+            raguRagu: false,
+            isBenar: item.isBenar,
+            skor: item.skor,
+            catatanKoreksi: item.catatanKoreksi ?? null,
+          },
+        })
+      );
 
-      await prisma.pesertaUjian.update({
-        where: { id: pesertaUjianId },
-        data: {
-          status: 'SELESAI',
-          waktuSelesai: new Date(),
-          sisaDetik: 0,
-          nilaiPG: gradeSummary.nilaiPG,
-          nilaiEsai: gradeSummary.nilaiEsai,
-          nilaiTotal: gradeSummary.nilaiTotal,
-          isKoreksiSelesai: gradeSummary.isKoreksiSelesai,
-        },
-      });
+      forceFinishOps.push(
+        prisma.pesertaUjian.update({
+          where: { id: pesertaUjianId },
+          data: {
+            status: 'SELESAI',
+            waktuSelesai: new Date(),
+            sisaDetik: 0,
+            nilaiPG: gradeSummary.nilaiPG,
+            nilaiEsai: gradeSummary.nilaiEsai,
+            nilaiTotal: gradeSummary.nilaiTotal,
+            isKoreksiSelesai: gradeSummary.isKoreksiSelesai,
+          },
+        })
+      );
 
-      await prisma.logAktivitasUjian.create({
-        data: {
-          userId: user.userId,
-          pesertaUjianId,
-          aktivitas: 'FORCE_FINISH_BY_PROKTOR',
-          detail: `Proktor (${user.name}) menyelesaikan paksa ujian ${pesertaUjian.siswa.name}. Nilai PG: ${gradeSummary.nilaiPG}, Isian/Esai: ${gradeSummary.nilaiEsai}, Total: ${gradeSummary.nilaiTotal}.`,
-        },
-      });
+      forceFinishOps.push(
+        prisma.logAktivitasUjian.create({
+          data: {
+            userId: user.userId,
+            pesertaUjianId,
+            aktivitas: 'FORCE_FINISH_BY_PROKTOR',
+            detail: `Proktor (${user.name}) menyelesaikan paksa ujian ${pesertaUjian.siswa.name}. Nilai PG: ${gradeSummary.nilaiPG}, Isian/Esai: ${gradeSummary.nilaiEsai}, Total: ${gradeSummary.nilaiTotal}.`,
+          },
+        })
+      );
+
+      await prisma.$transaction(forceFinishOps);
 
       return NextResponse.json({
         success: true,
@@ -679,6 +743,12 @@ export async function POST(request: NextRequest) {
         });
       }
 
+      await recordAdminAuditLog({
+        user,
+        action: 'RESET_ALL_PELANGGARAN',
+        extraDetail: `mereset catatan pelanggaran untuk seluruh ${pesertaIds.length} peserta pada sesi ujian.`,
+      });
+
       return NextResponse.json({
         success: true,
         message: `Berhasil mereset pelanggaran untuk seluruh ${pesertaIds.length} peserta pada sesi ujian ini.`,
@@ -690,7 +760,7 @@ export async function POST(request: NextRequest) {
       const extraSeconds = (Number(extraMinutes) || 15) * 60;
       const current = await prisma.pesertaUjian.findUnique({
         where: { id: pesertaUjianId },
-        include: { ujian: true },
+        include: { ujian: true, siswa: { select: { name: true } } },
       });
       if (current) {
         const now = await getCalibratedServerNow();
@@ -706,6 +776,11 @@ export async function POST(request: NextRequest) {
         await prisma.pesertaUjian.update({
           where: { id: pesertaUjianId },
           data: { sisaDetik: baseRemaining + extraSeconds },
+        });
+        await recordAdminAuditLog({
+          user,
+          action: 'ADD_EXTRA_TIME',
+          extraDetail: `menambahkan waktu ujian +${extraMinutes} menit untuk peserta "${current.siswa?.name || '-'}".`,
         });
       }
       return NextResponse.json({ success: true, message: `Berhasil menambahkan waktu ${extraMinutes} menit.` });

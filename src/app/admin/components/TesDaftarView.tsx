@@ -146,14 +146,68 @@ export function TesDaftarView({
       }
     }
 
+    const parsedMinSoal = editForm.minSoal !== '' && editForm.minSoal !== null ? parseInt(String(editForm.minSoal), 10) : null
+    const parsedMaxSoal = editForm.maxSoal !== '' && editForm.maxSoal !== null ? parseInt(String(editForm.maxSoal), 10) : null
+    const parsedMinJawaban =
+      editForm.minJawaban !== '' && editForm.minJawaban !== null && String(editForm.minJawaban).trim() !== '0'
+        ? parseInt(String(editForm.minJawaban), 10)
+        : null
+
+    if (
+      (parsedMinSoal !== null && (!Number.isFinite(parsedMinSoal) || parsedMinSoal < 1)) ||
+      (parsedMaxSoal !== null && (!Number.isFinite(parsedMaxSoal) || parsedMaxSoal < 1)) ||
+      (parsedMinJawaban !== null && (!Number.isFinite(parsedMinJawaban) || parsedMinJawaban < 1))
+    ) {
+      showNotification('Kuota Tidak Valid', 'Kuota soal (min/max) dan minimal wajib dijawab harus bernilai minimal 1.', 'warning')
+      return
+    }
+    if (parsedMinSoal !== null && parsedMaxSoal !== null && parsedMinSoal > parsedMaxSoal) {
+      showNotification(
+        'Kuota Soal Tidak Sinkron',
+        `Minimal soal ditampilkan (${parsedMinSoal}) tidak boleh lebih besar daripada maksimal soal ditampilkan (${parsedMaxSoal}).`,
+        'warning'
+      )
+      return
+    }
+    if (parsedMinJawaban !== null && parsedMaxSoal !== null && parsedMinJawaban > parsedMaxSoal) {
+      showNotification(
+        'Minimal Wajib Dijawab Tidak Valid',
+        `Minimal wajib dijawab (${parsedMinJawaban}) tidak boleh lebih tinggi daripada maksimal soal ditampilkan (${parsedMaxSoal}).`,
+        'warning'
+      )
+      return
+    }
+    if (parsedMinJawaban !== null && parsedMinSoal !== null && parsedMinJawaban > parsedMinSoal) {
+      showNotification(
+        'Minimal Wajib Dijawab Tidak Valid',
+        `Minimal wajib dijawab (${parsedMinJawaban}) tidak boleh lebih tinggi daripada minimal soal ditampilkan (${parsedMinSoal}).`,
+        'warning'
+      )
+      return
+    }
+    const selectedMapel = itemsMapel.find((b) => b.id === editForm.mataPelajaranId)
+    const totalSoalTopik = selectedMapel?._count?.soalList ?? 0
+    if (parsedMinJawaban !== null && totalSoalTopik > 0 && parsedMinJawaban > totalSoalTopik) {
+      showNotification(
+        'Minimal Wajib Dijawab Melebihi Bank Soal',
+        `Minimal wajib dijawab (${parsedMinJawaban}) tidak boleh melebihi jumlah soal yang tersedia pada topik ini (${totalSoalTopik} soal).`,
+        'warning'
+      )
+      return
+    }
+
     try {
       setSaving(true)
+      const payloadWaktuMulai = editForm.waktuMulai ? new Date(editForm.waktuMulai).toISOString() : undefined
+      const payloadWaktuSelesai = editForm.waktuSelesai ? new Date(editForm.waktuSelesai).toISOString() : undefined
       const res = await fetch('/api/admin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'UPDATE_UJIAN',
           ...editForm,
+          waktuMulai: payloadWaktuMulai,
+          waktuSelesai: payloadWaktuSelesai,
         }),
       })
       const json = await res.json()
@@ -646,24 +700,30 @@ export function TesDaftarView({
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            data-ai-action="edit-ujian"
+                            data-ai-ujian-id={u.id}
                             onClick={() => handleOpenEdit(u)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition cursor-pointer touch-manipulation"
                             title="Edit Pengaturan Tes"
                           >
                             <Edit className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
+                            data-ai-action="archive-ujian"
+                            data-ai-ujian-id={u.id}
                             onClick={() => handleArchive(u)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/30 transition cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/30 transition cursor-pointer touch-manipulation"
                             title={isArchived ? 'Aktifkan Kembali Tes' : 'Arsipkan Tes'}
                           >
                             {isArchived ? <ArchiveRestore className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
                           </button>
                           <button
                             type="button"
+                            data-ai-action="delete-ujian"
+                            data-ai-ujian-id={u.id}
                             onClick={() => handleDelete(u)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition cursor-pointer touch-manipulation"
                             title="Hapus Tes Permanen"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -907,44 +967,50 @@ export function TesDaftarView({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <label htmlFor="edit-tes-min-soal" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Min. Soal Ditampilkan
                     </label>
                     <input
+                      id="edit-tes-min-soal"
+                      data-ai-field="editMinSoal"
                       type="number"
                       min={1}
                       value={editForm.minSoal}
                       onChange={(e) => setEditForm({ ...editForm, minSoal: e.target.value })}
                       placeholder="Semua soal"
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <label htmlFor="edit-tes-max-soal" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Maks. Soal Ditampilkan
                     </label>
                     <input
+                      id="edit-tes-max-soal"
+                      data-ai-field="editMaxSoal"
                       type="number"
                       min={1}
                       value={editForm.maxSoal}
                       onChange={(e) => setEditForm({ ...editForm, maxSoal: e.target.value })}
                       placeholder="Semua soal"
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <label htmlFor="edit-tes-min-jawaban" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Min. Wajib Dijawab
                     </label>
                     <input
+                      id="edit-tes-min-jawaban"
+                      data-ai-field="editMinJawaban"
                       type="number"
                       min={0}
                       value={editForm.minJawaban}
                       onChange={(e) => setEditForm({ ...editForm, minJawaban: e.target.value })}
                       placeholder="Bebas submit"
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
                     />
                   </div>
                 </div>
@@ -1099,9 +1165,11 @@ export function TesDaftarView({
                   Batal
                 </button>
                 <button
+                  id="btn-simpan-edit-tes"
+                  data-ai-action="submit-update-ujian"
                   type="submit"
                   disabled={saving}
-                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-md transition cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-md transition cursor-pointer disabled:opacity-50 touch-manipulation"
                 >
                   {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
                 </button>

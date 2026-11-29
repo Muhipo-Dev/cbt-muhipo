@@ -701,16 +701,20 @@ export function matchPGKompleks(
   const correctOpsiIds = opsiJawaban.filter((o) => o.isBenar).map((o) => o.id);
   if (correctOpsiIds.length === 0) return { isBenar: false, skor: 0 };
 
+  // Deduplikasi chosenIds untuk mencegah manipulasi duplikasi ID opsi benar
+  const uniqueChosenIds = Array.from(
+    new Set((Array.isArray(chosenIds) ? chosenIds : []).map((id) => String(id).trim()).filter(Boolean))
+  );
   const correctSet = new Set(correctOpsiIds);
 
-  if (chosenIds.length === correctOpsiIds.length && chosenIds.every((id) => correctSet.has(id))) {
+  if (uniqueChosenIds.length === correctOpsiIds.length && uniqueChosenIds.every((id) => correctSet.has(id))) {
     return { isBenar: true, skor: bobot };
   }
 
   let benarDipilih = 0;
   let salahDipilih = 0;
 
-  for (const id of chosenIds) {
+  for (const id of uniqueChosenIds) {
     if (correctSet.has(id)) benarDipilih++;
     else salahDipilih++;
   }
@@ -887,7 +891,10 @@ export function evaluateExamSubmissionItems(params: {
   const updates: GradedSoalUpdate[] = [];
 
   for (const soal of soalList) {
-    const bobot = isPoinSoalMode ? 1.0 : Number(soal.bobot) > 0 ? Number(soal.bobot) : 1.0;
+    // Setiap soal memiliki bobot seragam 1.0:
+    // - Mode POIN_SOAL: setiap soal bernilai 1 poin.
+    // - Mode SKALA_100: setiap soal bernilai (100 / jumlahSoal) secara otomatis.
+    const bobot = 1.0;
     totalBobotAssigned += bobot;
 
     const existingJ = jawabanMap.get(soal.id);
@@ -895,8 +902,9 @@ export function evaluateExamSubmissionItems(params: {
     const tipe = String(soal.tipeSoal || 'PG').toUpperCase();
 
     if (tipe === 'PG' || tipe === 'BENAR_SALAH') {
-      const opsiBenar = (soal.opsiJawaban || []).find((o) => o.isBenar);
-      const isBenar = Boolean(chosenText && opsiBenar && chosenText === opsiBenar.id);
+      const isBenar = Boolean(
+        chosenText && (soal.opsiJawaban || []).some((o) => o.isBenar && o.id === chosenText)
+      );
       const skor = isBenar ? bobot : 0;
       rawEarnedPilihan += skor;
 
@@ -1048,12 +1056,14 @@ export function evaluateExamSubmissionItems(params: {
 
   if (isPoinSoalMode) {
     const finalPoinPG = Number(rawEarnedPilihan.toFixed(2));
+    const finalPoinEsai = Number(rawEarnedTulisan.toFixed(2));
+    const totalPoin = Number((finalPoinPG + finalPoinEsai).toFixed(2));
     return {
       updates,
       nilaiPG: finalPoinPG,
-      nilaiEsai: 0,
-      nilaiTotal: finalPoinPG,
-      isKoreksiSelesai: true,
+      nilaiEsai: finalPoinEsai,
+      nilaiTotal: totalPoin,
+      isKoreksiSelesai: !hasEsaiWithoutKey,
     };
   }
 

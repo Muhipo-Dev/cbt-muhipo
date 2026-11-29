@@ -173,7 +173,7 @@ export function ModulDaftarView({
           nomorUrut: editingSoal.nomorUrut,
           tipeSoal: editTipeSoal,
           pertanyaan: editPertanyaan,
-          bobot: Number(editBobot) || 1.0,
+          bobot: 1.0,
           mediaAudio: editingSoal.mediaAudio,
           mediaGambar: editingSoal.mediaGambar,
           kunciJawabanTeks: editingSoal.kunciJawabanTeks,
@@ -590,9 +590,6 @@ export function ModulDaftarView({
                           <div className="font-semibold text-slate-700 dark:text-slate-300">
                             {formatTipeLabel(soal.tipeSoal)}
                           </div>
-                          <div className="text-[10px] text-slate-500 mt-0.5">
-                            Bobot: {soal.bobot || 1}
-                          </div>
                         </td>
                         <td className="py-3 px-3 align-top space-y-3">
                           {/* Question Header with Edit / Delete Soal Link */}
@@ -749,21 +746,21 @@ export function ModulDaftarView({
 
       {/* 4. MODAL EDIT SOAL */}
       {modalEditSoalOpen && editingSoal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/10 rounded-md shadow-2xl max-w-2xl w-full overflow-hidden">
-            <div className="px-5 py-3.5 bg-[#337ab7] text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/10 rounded-md shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 bg-[#337ab7] text-white flex items-center justify-between shrink-0">
               <h3 className="text-sm font-bold">Edit Butir Soal #{editingSoal.nomorUrut || 1}</h3>
               <button
                 type="button"
                 onClick={() => setModalEditSoalOpen(false)}
-                className="text-white/80 hover:text-white p-1"
+                className="text-white/80 hover:text-white p-1.5 rounded touch-manipulation cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveEditSoal} className="p-5 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+            <form onSubmit={handleSaveEditSoal} className="p-5 space-y-4 overflow-y-auto overscroll-contain flex-1">
+              <div className="grid grid-cols-1 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Tipe Soal
@@ -780,19 +777,6 @@ export function ModulDaftarView({
                     <option value="BENAR_SALAH">Benar / Salah</option>
                     <option value="MENJODOHKAN">Menjodohkan</option>
                   </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Bobot / Skor
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={editBobot}
-                    onChange={(e) => setEditBobot(parseFloat(e.target.value) || 1.0)}
-                    className="w-full px-3 py-1.5 rounded bg-white dark:bg-slate-950 border border-slate-300 dark:border-white/20 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
-                  />
                 </div>
               </div>
 

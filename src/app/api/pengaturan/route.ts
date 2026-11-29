@@ -1,8 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { recordAdminAuditLog } from '@/lib/admin-audit';
+import { invalidateServerTimeOffsetCache } from '@/lib/exam-time';
 import fs from 'fs';
 import path from 'path';
+
+const SETTINGS_CACHE_TTL_MS = 15_000;
+const globalSettingsCache = globalThis as unknown as {
+  __cbtPengaturanCache?: { data: any; expiresAt: number };
+};
 
 function saveBase64ToFile(dataUrl: string | undefined | null, filePrefix: string): string | undefined {
   if (!dataUrl) return undefined;
@@ -41,28 +48,42 @@ function saveBase64ToFile(dataUrl: string | undefined | null, filePrefix: string
   }
 }
 
-// GET: Ambil pengaturan sistem publik / admin
+// GET: Ambil pengaturan sistem publik / admin (dengan in-memory cache 15 detik untuk 800+ perangkat)
 export async function GET() {
   try {
-    let settings = await (prisma as any).pengaturanSistem.findUnique({
-      where: { id: 'default-settings' },
-    });
+    const nowMs = Date.now();
+    let settings =
+      globalSettingsCache.__cbtPengaturanCache &&
+      globalSettingsCache.__cbtPengaturanCache.expiresAt > nowMs
+        ? globalSettingsCache.__cbtPengaturanCache.data
+        : null;
 
     if (!settings) {
-      settings = await (prisma as any).pengaturanSistem.create({
-        data: {
-          id: 'default-settings',
-          schoolName: 'SMA Muhammadiyah 1 Ponorogo',
-          appTitle: 'CBT',
-          academicYear: '2026/2027',
-          semester: 'Ganjil',
-          timezone: 'Asia/Jakarta',
-          serverLocation: 'Ponorogo, Jawa Timur',
-          logoUrl: '/pic_logo.png',
-          backgroundUrl: '/muhipo-log.jpg',
-          timeSyncOffsetMs: 0,
-        },
+      settings = await (prisma as any).pengaturanSistem.findUnique({
+        where: { id: 'default-settings' },
       });
+
+      if (!settings) {
+        settings = await (prisma as any).pengaturanSistem.create({
+          data: {
+            id: 'default-settings',
+            schoolName: 'SMA Muhammadiyah 1 Ponorogo',
+            appTitle: 'CBT',
+            academicYear: '2026/2027',
+            semester: 'Ganjil',
+            timezone: 'Asia/Jakarta',
+            serverLocation: 'Ponorogo, Jawa Timur',
+            logoUrl: '/pic_logo.png',
+            backgroundUrl: '/muhipo-log.jpg',
+            timeSyncOffsetMs: 0,
+          },
+        });
+      }
+
+      globalSettingsCache.__cbtPengaturanCache = {
+        data: settings,
+        expiresAt: nowMs + SETTINGS_CACHE_TTL_MS,
+      };
     }
 
     const rawNow = new Date();
@@ -187,6 +208,19 @@ export async function POST(request: NextRequest) {
         backgroundUrl: backgroundUrl || '/muhipo-log.jpg',
         timeSyncOffsetMs: Number(timeSyncOffsetMs) || 0,
       },
+    });
+
+    // Invalidasi cache pengaturan & time offset agar seluruh perangkat segera mendapatkan perubahan terbaru
+    globalSettingsCache.__cbtPengaturanCache = {
+      data: updated,
+      expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS,
+    };
+    invalidateServerTimeOffsetCache();
+
+    await recordAdminAuditLog({
+      user,
+      action: 'UPDATE_PENGATURAN',
+      extraDetail: `memperbarui Pengaturan Sistem CBT (${updated.schoolName || 'CBT'} • TA ${updated.academicYear || '-'}).`,
     });
 
     return NextResponse.json({

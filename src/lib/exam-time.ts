@@ -1,17 +1,37 @@
 import { prisma } from '@/lib/prisma';
 
+const OFFSET_CACHE_TTL_MS = 15_000;
+const globalTimeCache = globalThis as unknown as {
+  __cbtTimeOffsetCache?: { offsetMs: number; expiresAt: number };
+};
+
+export function invalidateServerTimeOffsetCache() {
+  globalTimeCache.__cbtTimeOffsetCache = undefined;
+}
+
 /**
  * Mengambil waktu server terkalibrasi (Date.now() + timeSyncOffsetMs dari PengaturanSistem)
  * agar seluruh logika pembukaan ujian, penutupan ujian, dan hitung mundur waktu tes
  * selalu 100% sinkron dengan waktu server yang disetel oleh Administrator.
+ * Menggunakan cache in-memory 15 detik agar 800+ perangkat tidak membebani DB pada setiap heartbeat/autosave.
  */
 export async function getCalibratedServerNow(): Promise<Date> {
   try {
+    const nowMs = Date.now();
+    const cached = globalTimeCache.__cbtTimeOffsetCache;
+    if (cached && cached.expiresAt > nowMs) {
+      return new Date(nowMs + cached.offsetMs);
+    }
+
     const settings = await (prisma as any).pengaturanSistem.findUnique({
       where: { id: 'default-settings' },
       select: { timeSyncOffsetMs: true },
     });
     const offsetMs = Number(settings?.timeSyncOffsetMs) || 0;
+    globalTimeCache.__cbtTimeOffsetCache = {
+      offsetMs,
+      expiresAt: nowMs + OFFSET_CACHE_TTL_MS,
+    };
     return new Date(Date.now() + offsetMs);
   } catch {
     return new Date();

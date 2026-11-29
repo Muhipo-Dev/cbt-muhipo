@@ -22,6 +22,7 @@ import {
   Clock,
   RotateCcw,
   Crown,
+  History,
 } from 'lucide-react'
 
 // Modular Dashboard Views
@@ -47,6 +48,7 @@ import { CetakNilaiView } from './components/CetakNilaiView'
 import { PengaturanView } from './components/PengaturanView'
 import { PenggunaAksesView } from './components/PenggunaAksesView'
 import { BackupDataView } from './components/BackupDataView'
+import { LogAktivitasView } from './components/LogAktivitasView'
 
 export default function ComprehensiveAdminDashboard() {
   const router = useRouter()
@@ -223,20 +225,19 @@ export default function ComprehensiveAdminDashboard() {
   }, [])
 
   useEffect(() => {
-    // Polling Proktor Live every 5 seconds if on proktor tab
+    // Polling Proktor ringkas di tab dashboard setiap 15 detik (tab proktor_live sudah memiliki auto-refresh 8 detik sendiri)
+    if (activeTab !== 'dashboard') return
     const timer = setInterval(() => {
-      if (activeTab === 'proktor_live' || activeTab === 'dashboard') {
-        const pUrl = selectedProktorUjianId
-          ? `/api/proktor?ujianId=${encodeURIComponent(selectedProktorUjianId)}`
-          : '/api/proktor'
-        fetch(pUrl)
-          .then((r) => r.json())
-          .then((j) => {
-            if (j.success) setProktorData(j.data)
-          })
-          .catch(() => {})
-      }
-    }, 5000)
+      const pUrl = selectedProktorUjianId
+        ? `/api/proktor?ujianId=${encodeURIComponent(selectedProktorUjianId)}`
+        : '/api/proktor'
+      fetch(pUrl)
+        .then((r) => r.json())
+        .then((j) => {
+          if (j.success) setProktorData(j.data)
+        })
+        .catch(() => {})
+    }, 15000)
 
     return () => clearInterval(timer)
   }, [activeTab, selectedProktorUjianId])
@@ -256,7 +257,7 @@ export default function ComprehensiveAdminDashboard() {
   useEffect(() => {
     if (typeof window === 'undefined' || !currentUser) return
     ;(window as any).cbtAdminAI = {
-      version: '4.1',
+      version: '4.2',
       guideUrl: '/llms.txt',
       manifestEndpoint: '/api/ai-guide',
       navigate: (tabId: string, topikId?: string) => {
@@ -324,6 +325,14 @@ export default function ComprehensiveAdminDashboard() {
         const json = await res.json()
         if (json.success) await fetchAllData()
         return json
+      },
+      proktorAction: async (payload: { action: string; pesertaUjianId?: string; ujianId?: string; extraMinutes?: number }) => {
+        const res = await fetch('/api/proktor', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        })
+        return res.json()
       },
     }
   }, [currentUser])
@@ -520,6 +529,11 @@ export default function ComprehensiveAdminDashboard() {
           name: 'Pengawasan Live',
           icon: Radio,
         },
+        {
+          id: 'log_aktivitas',
+          name: 'Log Aktivitas',
+          icon: History,
+        },
       ]
     }
 
@@ -584,6 +598,11 @@ export default function ComprehensiveAdminDashboard() {
         name: 'Backup & Pemeliharaan',
         icon: Database,
       },
+      {
+        id: 'log_aktivitas',
+        name: 'Log Aktivitas',
+        icon: History,
+      },
     ]
   }, [currentUser])
 
@@ -602,7 +621,10 @@ export default function ComprehensiveAdminDashboard() {
   const activeBg = settingsForm.backgroundUrl || '/muhipo-log.jpg'
 
   return (
-    <div className="min-h-screen relative flex flex-col justify-between bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 selection:bg-blue-600 selection:text-white transition-colors duration-300 overflow-x-hidden print:overflow-visible print:bg-white print:text-black">
+    <div
+      id="cbt-admin-root"
+      className="min-h-screen min-h-[100dvh] relative flex flex-col justify-between bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 selection:bg-blue-600 selection:text-white transition-colors duration-300 overflow-x-clip print:overflow-visible print:bg-white print:text-black"
+    >
       {/* Background Flat Kontras Tinggi (Ultra Cepat & Ringan) */}
       <div className="print:hidden fixed inset-0 -z-30 w-full h-full bg-slate-100 dark:bg-slate-950 pointer-events-none" />
 
@@ -641,7 +663,10 @@ export default function ComprehensiveAdminDashboard() {
         />
 
         {/* Page Content */}
-        <main className="p-3 sm:p-5 lg:p-6 xl:px-8 print:p-0 print:m-0 print:max-w-none space-y-4 sm:space-y-5 max-w-[1600px] 2xl:max-w-[1800px] w-full min-w-0 overflow-x-hidden mx-auto flex-1">
+        <main
+          id="cbt-admin-main"
+          className="p-3 sm:p-5 lg:p-6 xl:px-8 print:p-0 print:m-0 print:max-w-none space-y-4 sm:space-y-5 max-w-[1600px] 2xl:max-w-[1800px] w-full min-w-0 overflow-x-clip mx-auto flex-1"
+        >
           {/* Header Title Bar Compact */}
           <div className="print:hidden flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white/85 dark:bg-slate-900/80 border border-slate-200/80 dark:border-white/10 rounded-xl sm:rounded-2xl p-3 sm:p-4 backdrop-blur-xl shadow-xs">
             <div>
@@ -946,6 +971,15 @@ export default function ComprehensiveAdminDashboard() {
               showNotification={showNotification}
               showConfirm={showConfirm}
               onNavigateToTopik={() => setActiveTab('modul_topik')}
+            />
+          )}
+
+          {activeTab === 'log_aktivitas' && (
+            <LogAktivitasView
+              currentUser={currentUser}
+              initialLogs={dashboardData?.recentLogs || []}
+              showNotification={showNotification}
+              showConfirm={showConfirm}
             />
           )}
         </main>

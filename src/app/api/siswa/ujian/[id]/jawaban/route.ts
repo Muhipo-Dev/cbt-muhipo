@@ -71,45 +71,80 @@ export async function POST(
       pesertaStatus: pesertaUjian.status,
     });
 
-    // 1. Batch sync dari IndexedDB Client Caching
+    // Validasi daftar soal milik peserta ini agar soalId yang tidak valid/lintas ujian tidak masuk DB (anti P2003 & IDOR soal)
+    let allowedSoalIds: Set<string> | null = null;
+    if (pesertaUjian.urutanSoalIds) {
+      try {
+        const parsedIds = JSON.parse(pesertaUjian.urutanSoalIds);
+        if (Array.isArray(parsedIds) && parsedIds.length > 0) {
+          allowedSoalIds = new Set(parsedIds.map((id: any) => String(id)));
+        }
+      } catch {
+        allowedSoalIds = null;
+      }
+    }
+
+    // 1. Batch sync dari IndexedDB Client Caching (deduplikasi & urutkan soalId untuk anti-deadlock 40P01 PostgreSQL)
     if (Array.isArray(batchJawaban) && batchJawaban.length > 0) {
+      const dedupBySoalId = new Map<string, any>();
       for (const item of batchJawaban) {
-        if (!item.soalId) continue;
-        await prisma.jawabanPeserta.upsert({
-          where: {
-            pesertaUjianId_soalId: {
+        if (
+          item &&
+          typeof item.soalId === 'string' &&
+          item.soalId.trim() &&
+          (!allowedSoalIds || allowedSoalIds.has(item.soalId))
+        ) {
+          dedupBySoalId.set(item.soalId, item);
+        }
+      }
+      const validItems = Array.from(dedupBySoalId.values()).sort((a, b) =>
+        String(a.soalId).localeCompare(String(b.soalId))
+      );
+      if (validItems.length > 0) {
+        const upsertOps = validItems.map((item: any) =>
+          prisma.jawabanPeserta.upsert({
+            where: {
+              pesertaUjianId_soalId: {
+                pesertaUjianId: pesertaUjian.id,
+                soalId: item.soalId,
+              },
+            },
+            update: {
+              jawabanDipilih: item.jawabanDipilih !== undefined ? String(item.jawabanDipilih) : undefined,
+              raguRagu: item.raguRagu !== undefined ? Boolean(item.raguRagu) : undefined,
+            },
+            create: {
               pesertaUjianId: pesertaUjian.id,
               soalId: item.soalId,
+              jawabanDipilih: item.jawabanDipilih !== undefined ? String(item.jawabanDipilih) : '',
+              raguRagu: item.raguRagu !== undefined ? Boolean(item.raguRagu) : false,
             },
-          },
-          update: {
-            jawabanDipilih: item.jawabanDipilih !== undefined ? String(item.jawabanDipilih) : undefined,
-            raguRagu: item.raguRagu !== undefined ? Boolean(item.raguRagu) : undefined,
-          },
-          create: {
-            pesertaUjianId: pesertaUjian.id,
-            soalId: item.soalId,
-            jawabanDipilih: item.jawabanDipilih !== undefined ? String(item.jawabanDipilih) : '',
-            raguRagu: item.raguRagu !== undefined ? Boolean(item.raguRagu) : false,
-          },
+          })
+        );
+        await prisma.$transaction([
+          ...upsertOps,
+          prisma.pesertaUjian.update({
+            where: { id: pesertaUjian.id },
+            data: { sisaDetik: serverRemainingSeconds },
+          }),
+        ]);
+      } else {
+        await prisma.pesertaUjian.update({
+          where: { id: pesertaUjian.id },
+          data: { sisaDetik: serverRemainingSeconds },
         });
       }
-
-      await prisma.pesertaUjian.update({
-        where: { id: pesertaUjian.id },
-        data: { sisaDetik: serverRemainingSeconds },
-      });
 
       return NextResponse.json({
         success: true,
         sisaDetik: serverRemainingSeconds,
         serverTimestampMs: now.getTime(),
-        message: `${batchJawaban.length} jawaban berhasil disinkronisasi dari IndexedDB ke Server`,
+        message: `${validItems.length} jawaban berhasil disinkronisasi dari IndexedDB ke Server`,
       });
     }
 
     // 2. Single item autosave (atau heartbeat sinkronisasi waktu jika tanpa soalId)
-    if (soalId) {
+    if (soalId && (!allowedSoalIds || allowedSoalIds.has(String(soalId)))) {
       await prisma.jawabanPeserta.upsert({
         where: {
           pesertaUjianId_soalId: {

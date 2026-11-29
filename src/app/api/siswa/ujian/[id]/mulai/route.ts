@@ -3,11 +3,19 @@ import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getCalibratedServerNow, computeAccurateExamRemainingSeconds } from '@/lib/exam-time';
 
-// Fungsi deterministik untuk mengacak opsi jawaban per peserta & per soal (jika ujian.acakOpsi === true)
-// Menggunakan seed dari pesertaId + soalId agar urutan opsi konsisten meskipun halaman di-refresh!
-function seededShuffleOptions<T extends { label: string }>(options: T[], seedStr: string): T[] {
-  if (options.length <= 1) return options;
-  const arr = [...options];
+// Cache 10 detik khusus payload paket ujian + bank soal (read-only) agar 790 siswa mulai serentak tidak memukul DB 790x
+const UJIAN_BUNDLE_CACHE_TTL_MS = 10_000;
+const globalMulaiCache = globalThis as unknown as {
+  __cbtMulaiUjianCache?: Map<string, { ujian: any; targetClasses: any[]; expiresAt: number }>;
+};
+const mulaiUjianCache =
+  globalMulaiCache.__cbtMulaiUjianCache ?? new Map<string, { ujian: any; targetClasses: any[]; expiresAt: number }>();
+globalMulaiCache.__cbtMulaiUjianCache = mulaiUjianCache;
+
+// Fungsi deterministik Fisher-Yates untuk mengacak array apa pun dengan seed tertentu
+function seededShuffleArray<T>(items: T[], seedStr: string): T[] {
+  if (items.length <= 1) return [...items];
+  const arr = [...items];
   let hash = 2166136261;
   for (let i = 0; i < seedStr.length; i++) {
     hash ^= seedStr.charCodeAt(i);
@@ -26,6 +34,14 @@ function seededShuffleOptions<T extends { label: string }>(options: T[], seedStr
     const j = Math.floor(nextRand() * (i + 1));
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
+  return arr;
+}
+
+// Fungsi deterministik untuk mengacak opsi jawaban per peserta & per soal (jika ujian.acakOpsi === true)
+// Menggunakan seed dari pesertaId + soalId agar urutan opsi konsisten meskipun halaman di-refresh!
+function seededShuffleOptions<T extends { label: string }>(options: T[], seedStr: string): T[] {
+  if (options.length <= 1) return options;
+  const arr = seededShuffleArray(options, seedStr);
 
   // Tetapkan ulang label tampilan A, B, C, D, E secara berurutan agar rapi di layar peserta
   const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
@@ -33,6 +49,39 @@ function seededShuffleOptions<T extends { label: string }>(options: T[], seedStr
     ...item,
     label: letters[idx] || item.label,
   }));
+}
+
+// Sanitasi & acak data MENJODOHKAN agar kunci pasangan (left->right) TIDAK PERNAH bocor ke browser siswa!
+function sanitizeAndShuffleMatchingData(
+  rawMatchingData: string | null | undefined,
+  seedStr: string,
+  shouldShuffleLeft: boolean
+): string | undefined {
+  if (!rawMatchingData) return undefined;
+  try {
+    const parsed = JSON.parse(rawMatchingData);
+    if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+
+    const rawLefts = parsed
+      .map((p: any) => String(p?.left ?? '').trim())
+      .filter(Boolean);
+    const uniqueRights = Array.from(
+      new Set(
+        parsed
+          .map((p: any) => String(p?.right ?? '').trim())
+          .filter(Boolean)
+      )
+    );
+
+    const leftItems = shouldShuffleLeft
+      ? seededShuffleArray(rawLefts, `${seedStr}_left`)
+      : rawLefts;
+    const rightOptions = seededShuffleArray(uniqueRights, `${seedStr}_right`);
+
+    return JSON.stringify({ leftItems, rightOptions });
+  } catch {
+    return undefined;
+  }
 }
 
 // POST: Memulai Ujian (Membaca Butir Soal Langsung dari Topik / Mata Pelajaran)
@@ -48,30 +97,55 @@ export async function POST(
 
     const { id: ujianId } = await params;
 
-    // 1. Ambil data Ujian dan Topik / Mata Pelajaran
-    const ujian = await prisma.ujian.findUnique({
-      where: { id: ujianId },
-      include: {
-        mataPelajaran: {
+    // 1. Ambil data Ujian, Topik / Mata Pelajaran, dan Target Kelas (dengan cache 10 detik untuk 790 siswa serentak)
+    const nowCacheMs = Date.now();
+    const cachedBundle = mulaiUjianCache.get(ujianId);
+    let ujian: any;
+    let targetClasses: any[];
+
+    if (cachedBundle && cachedBundle.expiresAt > nowCacheMs) {
+      ujian = cachedBundle.ujian;
+      targetClasses = cachedBundle.targetClasses;
+    } else {
+      const [fetchedUjian, fetchedClasses] = await Promise.all([
+        prisma.ujian.findUnique({
+          where: { id: ujianId },
           include: {
-            soalList: {
+            mataPelajaran: {
               include: {
-                opsiJawaban: {
-                  orderBy: { label: 'asc' },
+                soalList: {
+                  include: {
+                    opsiJawaban: {
+                      orderBy: { label: 'asc' },
+                    },
+                  },
+                  orderBy: [{ nomorUrut: 'asc' }, { id: 'asc' }],
                 },
+                gurus: {
+                  include: {
+                    guru: { select: { id: true, name: true } },
+                  },
+                },
+                pembuat: { select: { id: true, name: true, role: true } },
               },
-              orderBy: [{ nomorUrut: 'asc' }, { id: 'asc' }],
             },
-            gurus: {
-              include: {
-                guru: { select: { id: true, name: true } },
-              },
-            },
-            pembuat: { select: { id: true, name: true, role: true } },
           },
-        },
-      },
-    });
+        }),
+        prisma.ujianKelas.findMany({
+          where: { ujianId },
+          include: { kelas: true },
+        }),
+      ]);
+      ujian = fetchedUjian;
+      targetClasses = fetchedClasses;
+      if (ujian) {
+        mulaiUjianCache.set(ujianId, {
+          ujian,
+          targetClasses,
+          expiresAt: nowCacheMs + UJIAN_BUNDLE_CACHE_TTL_MS,
+        });
+      }
+    }
 
     if (!ujian || ujian.mataPelajaran?.status === 'TERHAPUS') {
       return NextResponse.json({ success: false, message: 'Jadwal ujian tidak ditemukan atau telah dihapus.' }, { status: 404 });
@@ -93,11 +167,6 @@ export async function POST(
     }
 
     // 2b. Verifikasi Batasan Kelas Ujian
-    const targetClasses = await prisma.ujianKelas.findMany({
-      where: { ujianId },
-      include: { kelas: true },
-    });
-
     if (targetClasses.length > 0) {
       const studentUser = await prisma.user.findUnique({
         where: { id: user.userId },
@@ -220,27 +289,44 @@ export async function POST(
       }
 
       const initialOrder = generateStudentSoalOrder();
-      peserta = await prisma.pesertaUjian.create({
-        data: {
-          ujianId,
-          siswaId: user.userId,
-          status: 'SEDANG_MENGERJAKAN',
-          waktuMulai: now,
-          sisaDetik: currentSisaDetik,
-          urutanSoalIds: initialOrder,
-          ipAddress: ipAddr,
-          userAgent: uaHeader,
-        },
-      });
+      try {
+        peserta = await prisma.pesertaUjian.create({
+          data: {
+            ujianId,
+            siswaId: user.userId,
+            status: 'SEDANG_MENGERJAKAN',
+            waktuMulai: now,
+            sisaDetik: currentSisaDetik,
+            urutanSoalIds: initialOrder,
+            ipAddress: ipAddr,
+            userAgent: uaHeader,
+          },
+        });
 
-      await prisma.logAktivitasUjian.create({
-        data: {
-          userId: user.userId,
-          pesertaUjianId: peserta.id,
-          aktivitas: 'MULAI_UJIAN',
-          detail: `Siswa ${user.name} (${user.username}) memulai pengerjaan ujian. Alokasi waktu: ${Math.ceil(currentSisaDetik / 60)} menit.`,
-        },
-      });
+        await prisma.logAktivitasUjian.create({
+          data: {
+            userId: user.userId,
+            pesertaUjianId: peserta.id,
+            aktivitas: 'MULAI_UJIAN',
+            detail: `Siswa ${user.name} (${user.username}) memulai pengerjaan ujian. Alokasi waktu: ${Math.ceil(currentSisaDetik / 60)} menit.`,
+          },
+        });
+      } catch (createErr: any) {
+        // Tangani race condition double-tap pada layar sentuh (P2002 unique constraint)
+        if (createErr?.code === 'P2002') {
+          peserta = await prisma.pesertaUjian.findUnique({
+            where: {
+              ujianId_siswaId: {
+                ujianId,
+                siswaId: user.userId,
+              },
+            },
+          });
+          if (!peserta) throw createErr;
+        } else {
+          throw createErr;
+        }
+      }
     } else if (peserta.status === 'BELUM_MULAI') {
       // Peserta sudah didaftarkan saat pembuatan tes, baru mulai sekarang
       currentSisaDetik = computeAccurateExamRemainingSeconds({
@@ -338,7 +424,7 @@ export async function POST(
 
       // Pastikan urutanSoalIds selalu ada bahkan untuk peserta on-demand lama
       const ensuredOrder = peserta.urutanSoalIds || generateStudentSoalOrder();
-      if (!peserta.urutanSoalIds || ipAddr !== peserta.ipAddress) {
+      if (!peserta.urutanSoalIds || (ipAddr && ipAddr !== peserta.ipAddress)) {
         peserta = await prisma.pesertaUjian.update({
           where: { id: peserta.id },
           data: {
@@ -426,6 +512,11 @@ export async function POST(
         ? seededShuffleOptions(baseOpsi, `${peserta!.id}_${s.id}`)
         : baseOpsi;
 
+      const safeMatchingData =
+        s.tipeSoal === 'MENJODOHKAN'
+          ? sanitizeAndShuffleMatchingData(s.matchingData, `${peserta!.id}_${s.id}_match`, Boolean(ujian.acakOpsi))
+          : undefined;
+
       return {
         id: s.id,
         nomorUrutTampil: idx + 1,
@@ -434,7 +525,7 @@ export async function POST(
         mediaAudio: s.mediaAudio || undefined,
         mediaGambar: s.mediaGambar || undefined,
         bobot: s.bobot,
-        matchingData: s.matchingData || undefined,
+        matchingData: safeMatchingData,
         opsiJawaban: finalOpsi,
       };
     });

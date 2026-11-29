@@ -371,6 +371,32 @@ export function normalizeIncomingSoalItem(raw: any): NormalizedSoalPayload | nul
       );
     }
 
+    // Dukungan kunci BENAR_SALAH_KOMPLEKS berbasis urutan ("Benar, Salah, Benar") atau label ("A=Benar, B=Salah")
+    if (tipeSoal === 'BENAR_SALAH_KOMPLEKS' && opsi.length > 0 && rawKey !== undefined && rawKey !== null) {
+      const keyStr = String(rawKey).trim();
+      const pairMatches = Array.from(keyStr.matchAll(/([A-H])\s*[:=\-]\s*(BENAR|SALAH|TRUE|FALSE|B|S|T|F)\b/gi));
+      if (pairMatches.length > 0) {
+        const labelBoolMap = new Map<string, boolean>();
+        for (const m of pairMatches) {
+          const lbl = m[1].toUpperCase();
+          const val = m[2].toUpperCase();
+          labelBoolMap.set(lbl, ['BENAR', 'TRUE', 'B', 'T'].includes(val));
+        }
+        for (const o of opsi) {
+          if (labelBoolMap.has(o.label)) {
+            o.isBenar = Boolean(labelBoolMap.get(o.label));
+          }
+        }
+      } else if (/^(?:BENAR|SALAH|TRUE|FALSE|B|S)(?:\s*[,;/|]\s*(?:BENAR|SALAH|TRUE|FALSE|B|S))+$/i.test(keyStr)) {
+        const seqTokens = keyStr.split(/\s*[,;/|]\s*/).map((t) => t.trim().toUpperCase());
+        opsi.forEach((o, idx) => {
+          if (seqTokens[idx]) {
+            o.isBenar = ['BENAR', 'TRUE', 'B'].includes(seqTokens[idx]);
+          }
+        });
+      }
+    }
+
     // Pastikan aturan kunci jawaban tunggal pada PG dan BENAR_SALAH
     if ((tipeSoal === 'PG' || tipeSoal === 'BENAR_SALAH') && opsi.length > 0) {
       const hasTrue = opsi.some((o) => o.isBenar);
@@ -440,39 +466,71 @@ export function normalizeIncomingSoalItem(raw: any): NormalizedSoalPayload | nul
  *    Gaya => Newton
  *    Energi => Joule
  */
+/**
+ * Ekstrak JSON dari output AI (ChatGPT / Gemini / Claude) meskipun diapit teks pengantar,
+ * blok ```json ... ```, atau mengandung backslash LaTeX mentah (\sqrt, \frac, \ce) yang belum di-double-escape.
+ */
+function tryParseAIJsonCandidate(rawText: string): any | null {
+  const trimmed = rawText.trim();
+  const fencedMatch = trimmed.match(/```(?:json|javascript|js)?\s*([\s\S]*?)```/i);
+  const candidate = fencedMatch ? fencedMatch[1].trim() : trimmed;
+
+  const attemptParse = (str: string): any | null => {
+    try {
+      return JSON.parse(str);
+    } catch {
+      return null;
+    }
+  };
+
+  if (candidate.startsWith('[') || candidate.startsWith('{')) {
+    const direct = attemptParse(candidate);
+    if (direct !== null) return direct;
+
+    // Perbaiki backslash LaTeX tunggal di dalam string JSON (misal "\sqrt" -> "\\sqrt", "\frac" -> "\\frac")
+    const repaired = candidate.replace(/\\(?!["\\/bfnrtu])/g, '\\\\');
+    const fixed = attemptParse(repaired);
+    if (fixed !== null) return fixed;
+  }
+
+  // Jika ada teks pengantar/penutup di sekitar array JSON tanpa code fence
+  const firstBracket = candidate.indexOf('[');
+  const lastBracket = candidate.lastIndexOf(']');
+  if (firstBracket !== -1 && lastBracket > firstBracket) {
+    const slice = candidate.slice(firstBracket, lastBracket + 1);
+    const parsedSlice = attemptParse(slice) ?? attemptParse(slice.replace(/\\(?!["\\/bfnrtu])/g, '\\\\'));
+    if (parsedSlice !== null) return parsedSlice;
+  }
+
+  return null;
+}
+
 export function parseAIQuestionsFromTextOrJson(rawInput: string): NormalizedSoalPayload[] {
   if (!rawInput || !rawInput.trim()) return [];
   const trimmed = rawInput.trim();
 
-  // 1. Coba deteksi JSON (baik langsung maupun di dalam blok ```json ... ```)
-  const codeBlockMatch = trimmed.match(/^```(?:json|javascript|js)?\s*([\s\S]*?)```$/i);
-  const jsonCandidate = codeBlockMatch ? codeBlockMatch[1].trim() : trimmed;
+  // 1. Coba deteksi JSON (baik langsung, di dalam blok ```json ... ```, maupun disertai teks pengantar Claude/ChatGPT/Gemini)
+  const parsedJson = tryParseAIJsonCandidate(trimmed);
+  if (parsedJson !== null && typeof parsedJson === 'object') {
+    const arr = Array.isArray(parsedJson)
+      ? parsedJson
+      : Array.isArray(parsedJson.soalItems)
+        ? parsedJson.soalItems
+        : Array.isArray(parsedJson.soal)
+          ? parsedJson.soal
+          : Array.isArray(parsedJson.questions)
+            ? parsedJson.questions
+            : Array.isArray(parsedJson.items)
+              ? parsedJson.items
+              : Array.isArray(parsedJson.data)
+                ? parsedJson.data
+                : [parsedJson];
 
-  if (jsonCandidate.startsWith('[') || jsonCandidate.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(jsonCandidate);
-      const arr = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray(parsed.soalItems)
-          ? parsed.soalItems
-          : Array.isArray(parsed.soal)
-            ? parsed.soal
-            : Array.isArray(parsed.questions)
-              ? parsed.questions
-              : Array.isArray(parsed.items)
-                ? parsed.items
-                : Array.isArray(parsed.data)
-                  ? parsed.data
-                  : [parsed];
+    const normalized = arr
+      .map((item: any) => normalizeIncomingSoalItem(item))
+      .filter((x: NormalizedSoalPayload | null): x is NormalizedSoalPayload => Boolean(x));
 
-      const normalized = arr
-        .map((item: any) => normalizeIncomingSoalItem(item))
-        .filter((x: NormalizedSoalPayload | null): x is NormalizedSoalPayload => Boolean(x));
-
-      if (normalized.length > 0) return normalized;
-    } catch {
-      // Lanjut ke pemrosesan Markdown / Plain-Text bernomor jika bukan JSON valid
-    }
+    if (normalized.length > 0) return normalized;
   }
 
   // 2. Pemrosesan Teks / Markdown Soal dari ChatGPT / Gemini
@@ -536,7 +594,7 @@ export function parseAIQuestionsFromTextOrJson(rawInput: string): NormalizedSoal
     }
 
     const allLines = [firstLine, ...blockLines.slice(1)];
-    const optionRegex = /^(?:[-*•]\s*)?(?:\*\*)?([A-H])(?:\*\*)?[\.\)\-:]\s+([\s\S]+)$/;
+    const optionRegex = /^(?:[-*•]\s*)?(?:\*\*)?([A-Ha-h])(?:\*\*)?[\.\)\-:]\s+([\s\S]+)$/;
     const keyLineRegex =
       /^(?:\*\*)?(?:KUNCI(?:\s*JAWABAN)?|JAWABAN(?:\s*BENAR)?|ANSWER(?:\s*KEY)?|CORRECT(?:\s*ANSWER)?|KEY)(?:\*\*)?\s*[:=-]\s*([\s\S]+)$/i;
     const bobotLineRegex = /^(?:\*\*)?(?:BOBOT|POIN|SKOR|WEIGHT|POINTS?)(?:\*\*)?\s*[:=-]\s*(\d+(?:[.,]\d+)?)/i;
@@ -577,18 +635,23 @@ export function parseAIQuestionsFromTextOrJson(rawInput: string): NormalizedSoal
       if (optM) {
         inOptions = true;
         let optText = optM[2].trim();
-        let markedCorrect = false;
-        // Deteksi penanda jawaban benar langsung di ujung opsi: "(Benar)", "[Benar]", "✓", "✅"
-        if (/(?:\(\s*(?:benar|correct|kunci)\s*\)|\[\s*(?:benar|correct|kunci)\s*\]|[✓✔✅])\s*$/i.test(optText)) {
+        let markedCorrect: boolean | undefined = undefined;
+        // Deteksi penanda jawaban benar/salah langsung di ujung opsi: "(Benar)", "(Salah)", "[Benar]", "✓", "✅"
+        if (/(?:\(\s*(?:benar|correct|kunci|true)\s*\)|\[\s*(?:benar|correct|kunci|true)\s*\]|[✓✔✅])\s*$/i.test(optText)) {
           markedCorrect = true;
           optText = optText
-            .replace(/(?:\(\s*(?:benar|correct|kunci)\s*\)|\[\s*(?:benar|correct|kunci)\s*\]|[✓✔✅])\s*$/i, '')
+            .replace(/(?:\(\s*(?:benar|correct|kunci|true)\s*\)|\[\s*(?:benar|correct|kunci|true)\s*\]|[✓✔✅])\s*$/i, '')
+            .trim();
+        } else if (/(?:\(\s*(?:salah|false)\s*\)|\[\s*(?:salah|false)\s*\)|[✗✘❌])\s*$/i.test(optText)) {
+          markedCorrect = false;
+          optText = optText
+            .replace(/(?:\(\s*(?:salah|false)\s*\)|\[\s*(?:salah|false)\s*\)|[✗✘❌])\s*$/i, '')
             .trim();
         }
         rawOptions.push({
           label: optM[1].toUpperCase(),
           konten: optText,
-          isBenar: markedCorrect || undefined,
+          isBenar: markedCorrect,
         });
         continue;
       }

@@ -13,6 +13,17 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { pesertaUjianId, aktivitas, detail } = body;
 
+    // Keamanan IDOR: Jika role SISWA, wajib pastikan pesertaUjianId benar-benar milik siswa yang sedang login!
+    if (pesertaUjianId && user.role === 'SISWA') {
+      const ownedPeserta = await prisma.pesertaUjian.findUnique({
+        where: { id: pesertaUjianId },
+        select: { siswaId: true },
+      });
+      if (!ownedPeserta || ownedPeserta.siswaId !== user.userId) {
+        return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
+      }
+    }
+
     const logEntry = await prisma.logAktivitasUjian.create({
       data: {
         userId: user.userId,
@@ -87,36 +98,40 @@ export async function POST(request: NextRequest) {
             modePenilaian: (peserta.ujian as any).modePenilaian,
           });
 
-          for (const item of gradeSummary.updates) {
-            if (item.jawabanId) {
-              await prisma.jawabanPeserta.update({
-                where: { id: item.jawabanId },
+          nilaiPG = gradeSummary.nilaiPG;
+          nilaiEsai = gradeSummary.nilaiEsai;
+          nilaiTotal = gradeSummary.nilaiTotal;
+          nilaiTotalSaved = peserta.ujian.tampilkanHasil ? nilaiTotal : null;
+          isKoreksiSelesai = gradeSummary.isKoreksiSelesai;
+
+          const lockOps: any[] = gradeSummary.updates
+            .filter((item) => Boolean(item.jawabanId))
+            .map((item) =>
+              prisma.jawabanPeserta.update({
+                where: { id: item.jawabanId! },
                 data: {
                   isBenar: item.isBenar,
                   skor: item.skor,
                   ...(item.catatanKoreksi !== undefined ? { catatanKoreksi: item.catatanKoreksi } : {}),
                 },
-              });
-            }
-          }
+              })
+            );
 
-          nilaiPG = gradeSummary.nilaiPG;
-          nilaiEsai = gradeSummary.nilaiEsai;
-          nilaiTotal = gradeSummary.nilaiTotal;
-          nilaiTotalSaved = nilaiTotal;
-          isKoreksiSelesai = gradeSummary.isKoreksiSelesai;
+          lockOps.push(
+            prisma.pesertaUjian.update({
+              where: { id: pesertaUjianId },
+              data: {
+                status: 'TERKUNCI',
+                waktuSelesai: new Date(),
+                nilaiPG,
+                nilaiEsai,
+                nilaiTotal,
+                isKoreksiSelesai,
+              },
+            })
+          );
 
-          await prisma.pesertaUjian.update({
-            where: { id: pesertaUjianId },
-            data: {
-              status: 'TERKUNCI',
-              waktuSelesai: new Date(),
-              nilaiPG,
-              nilaiEsai,
-              nilaiTotal,
-              isKoreksiSelesai,
-            },
-          });
+          await prisma.$transaction(lockOps);
         }
         isLocked = true;
       }

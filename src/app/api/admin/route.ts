@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { resolveAuditPreContext, recordAdminAuditLog } from '@/lib/admin-audit';
 import bcrypt from 'bcryptjs';
 
 function generateRandomToken(length = 6): string {
@@ -10,6 +11,82 @@ function generateRandomToken(length = 6): string {
     token += chars.charAt(Math.floor(Math.random() * chars.length));
   }
   return token;
+}
+
+/**
+ * Parser waktu jadwal tes tahan perbedaan timezone server (UTC vs WIB / Asia/Jakarta):
+ * - Jika string sudah memiliki offset/Z (ISO-8601 dari browser), parse langsung.
+ * - Jika string polos dari datetime-local / AI Agent tanpa offset (misal "2026-11-29T08:00"),
+ *   asumsikan zona waktu sekolah WIB (+07:00) agar tidak meleset 7 jam di server UTC!
+ */
+function parseExamScheduleDate(raw: unknown): Date | null {
+  if (!raw) return null;
+  if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
+  const s = String(raw).trim();
+  if (!s) return null;
+  const hasExplicitTz = /(?:Z|[+\-]\d{2}:?\d{2})$/i.test(s);
+  const normalized = !hasExplicitTz && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?$/.test(s)
+    ? `${s.replace(' ', 'T')}+07:00`
+    : s;
+  const dt = new Date(normalized);
+  return isNaN(dt.getTime()) ? null : dt;
+}
+
+/**
+ * Validasi konsistensi kuota soal (minSoal, maxSoal) dan minimal wajib dijawab (minJawaban).
+ * Mencegah bug AI/user memasukkan minJawaban lebih tinggi dari kuota soal yang ditampilkan.
+ */
+async function validateExamQuestionQuotas(
+  mapelId: string,
+  minSoalVal: number | null,
+  maxSoalVal: number | null,
+  minJawabanVal: number | null
+): Promise<string | null> {
+  if (
+    (minSoalVal !== null && (!Number.isFinite(minSoalVal) || minSoalVal < 1)) ||
+    (maxSoalVal !== null && (!Number.isFinite(maxSoalVal) || maxSoalVal < 1)) ||
+    (minJawabanVal !== null && (!Number.isFinite(minJawabanVal) || minJawabanVal < 1))
+  ) {
+    return 'Kuota soal (min/max) dan minimal wajib dijawab harus bernilai minimal 1.';
+  }
+  if (minSoalVal !== null && maxSoalVal !== null && minSoalVal > maxSoalVal) {
+    return `Minimal soal ditampilkan (${minSoalVal}) tidak boleh lebih besar daripada maksimal soal ditampilkan (${maxSoalVal}).`;
+  }
+  if (minJawabanVal !== null && maxSoalVal !== null && minJawabanVal > maxSoalVal) {
+    return `Minimal wajib dijawab (${minJawabanVal}) tidak boleh lebih tinggi daripada maksimal soal ditampilkan (${maxSoalVal}).`;
+  }
+  if (minJawabanVal !== null && minSoalVal !== null && minJawabanVal > minSoalVal) {
+    return `Minimal wajib dijawab (${minJawabanVal}) tidak boleh lebih tinggi daripada minimal soal ditampilkan (${minSoalVal}), karena siswa dapat menerima hanya ${minSoalVal} butir soal.`;
+  }
+  if (minJawabanVal !== null && mapelId) {
+    const totalSoalInTopic = await prisma.soal.count({ where: { mataPelajaranId: mapelId } });
+    if (totalSoalInTopic > 0 && minJawabanVal > totalSoalInTopic) {
+      return `Minimal wajib dijawab (${minJawabanVal}) tidak boleh melebihi jumlah soal yang tersedia di topik ini (${totalSoalInTopic} soal).`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Invalidate seluruh cache in-memory terkait jadwal ujian secara instan
+ * saat Admin/Guru membuat, mengubah, mengarsipkan, atau menghapus jadwal tes.
+ */
+function invalidateExamScheduleCaches(ujianId?: string) {
+  const g = globalThis as unknown as {
+    __cbtActiveUjianCatalogCache?: unknown;
+    __cbtMulaiUjianCache?: Map<string, unknown>;
+    __cbtSelesaiUjianCache?: Map<string, unknown>;
+    __cbtProktorCache?: Map<string, unknown>;
+  };
+  g.__cbtActiveUjianCatalogCache = undefined;
+  if (ujianId) {
+    g.__cbtMulaiUjianCache?.delete(ujianId);
+    g.__cbtSelesaiUjianCache?.delete(ujianId);
+  } else {
+    g.__cbtMulaiUjianCache?.clear();
+    g.__cbtSelesaiUjianCache?.clear();
+  }
+  g.__cbtProktorCache?.clear();
 }
 
 export async function GET(request: NextRequest) {
@@ -111,9 +188,23 @@ export async function GET(request: NextRequest) {
       });
 
       const recentLogs = await prisma.logAktivitasUjian.findMany({
-        take: 8,
+        where: {
+          user: {
+            role: { in: ['SUPERADMIN', 'ADMIN', 'GURU', 'PROKTOR'] },
+          },
+        },
+        take: 15,
         orderBy: { createdAt: 'desc' },
-        include: { user: true },
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              username: true,
+              role: true,
+            },
+          },
+        },
       });
 
       // Ensure default modul exists
@@ -338,6 +429,31 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: true, data: usersList });
     }
 
+    if (tab === 'logs' || tab === 'audit' || tab === 'log_aktivitas') {
+      const limitParam = Number(searchParams.get('limit')) || 250;
+      const takeCount = Math.min(1000, Math.max(20, limitParam));
+      const auditLogs = await prisma.logAktivitasUjian.findMany({
+        where: {
+          user: {
+            role: { in: ['SUPERADMIN', 'ADMIN', 'GURU', 'PROKTOR'] },
+          },
+        },
+        take: takeCount,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              username: true,
+              role: true,
+            },
+          },
+        },
+      });
+      return NextResponse.json({ success: true, data: auditLogs });
+    }
+
     return NextResponse.json({ success: false, message: 'Tab invalid' }, { status: 400 });
   } catch (error: any) {
     console.error('Admin API error:', error);
@@ -353,6 +469,48 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
+    const { action } = body;
+
+    if (action === 'CLEAR_OLD_AUDIT_LOGS') {
+      if (user.role !== 'SUPERADMIN') {
+        return NextResponse.json(
+          { success: false, message: 'Hanya Super Admin yang berhak membersihkan log audit sistem.' },
+          { status: 403 }
+        );
+      }
+      const days = Number(body.days) || 30;
+      const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+      const deleted = await prisma.logAktivitasUjian.deleteMany({
+        where: {
+          pesertaUjianId: null,
+          createdAt: { lt: cutoff },
+        },
+      });
+      return NextResponse.json({
+        success: true,
+        message: `Berhasil membersihkan ${deleted.count} catatan log sistem yang berusia lebih dari ${days} hari.`,
+      });
+    }
+
+    const preContext = await resolveAuditPreContext(action, body);
+    const response = await handleAdminPostAction(user, body);
+    if (response.status === 200 && action) {
+      await recordAdminAuditLog({
+        user,
+        action,
+        body,
+        preContext,
+      });
+    }
+    return response;
+  } catch (error: any) {
+    console.error('Admin POST API error:', error);
+    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  }
+}
+
+async function handleAdminPostAction(user: any, body: any): Promise<NextResponse> {
+  try {
     const { action } = body;
 
     // --- 1. CRUD PESERTA & IMPORT EXCEL ---
@@ -1316,52 +1474,67 @@ export async function POST(request: NextRequest) {
       if (!targetMapelId) {
         return NextResponse.json({ success: false, message: 'Pilih Topik / Mata Pelajaran untuk tes ini' }, { status: 400 });
       }
+      if (!judul || !String(judul).trim()) {
+        return NextResponse.json({ success: false, message: 'Judul tes wajib diisi' }, { status: 400 });
+      }
+      const safeKodeUjian = (kodeUjian && String(kodeUjian).trim()) || `TES-${Date.now().toString().slice(-6)}`;
 
-      const durasiNum = Number(durasiMenit) || 90;
-      if (durasiNum <= 0) {
-        return NextResponse.json({ success: false, message: 'Durasi ujian harus lebih besar dari 0 menit.' }, { status: 400 });
+      const durasiNum = durasiMenit === undefined || durasiMenit === '' ? 90 : Number(durasiMenit);
+      if (!Number.isFinite(durasiNum) || durasiNum <= 0 || durasiNum > 1440) {
+        return NextResponse.json({ success: false, message: 'Durasi ujian harus antara 1 sampai 1440 menit.' }, { status: 400 });
       }
 
-      if (waktuMulai && waktuSelesai) {
-        const startDt = new Date(waktuMulai);
-        const endDt = new Date(waktuSelesai);
-        if (isNaN(startDt.getTime()) || isNaN(endDt.getTime())) {
-          return NextResponse.json({ success: false, message: 'Format waktu mulai atau selesai tidak valid.' }, { status: 400 });
-        }
-        if (endDt <= startDt) {
-          return NextResponse.json({ success: false, message: 'Jadwal waktu selesai harus setelah waktu mulai.' }, { status: 400 });
-        }
-        const rentangMenit = Math.floor((endDt.getTime() - startDt.getTime()) / (1000 * 60));
-        if (rentangMenit > 1440) {
-          return NextResponse.json({
-            success: false,
-            message: 'Jadwal pengerjaan tidak boleh lebih dari 1 hari (maksimal 24 jam).',
-          }, { status: 400 });
-        }
-        if (rentangMenit < durasiNum) {
-          return NextResponse.json({
-            success: false,
-            message: `Waktu tidak sinkron! Rentang jadwal ujian (${rentangMenit} menit) lebih kecil dari durasi pengerjaan yang ditentukan (${durasiNum} menit). Jadwal selesai minimal harus ${durasiNum} menit setelah waktu mulai.`,
-          }, { status: 400 });
-        }
+      const parsedMinSoal = minSoal !== undefined && minSoal !== '' && minSoal !== null ? parseInt(String(minSoal), 10) : null;
+      const parsedMaxSoal = maxSoal !== undefined && maxSoal !== '' && maxSoal !== null ? parseInt(String(maxSoal), 10) : null;
+      const parsedMinJawaban =
+        minJawaban !== undefined && minJawaban !== '' && minJawaban !== null && String(minJawaban).trim() !== '0'
+          ? parseInt(String(minJawaban), 10)
+          : null;
+
+      const quotaError = await validateExamQuestionQuotas(targetMapelId, parsedMinSoal, parsedMaxSoal, parsedMinJawaban);
+      if (quotaError) {
+        return NextResponse.json({ success: false, message: quotaError }, { status: 400 });
+      }
+
+      const startDt = waktuMulai ? parseExamScheduleDate(waktuMulai) : new Date();
+      const endDt = waktuSelesai
+        ? parseExamScheduleDate(waktuSelesai)
+        : new Date((startDt?.getTime() || Date.now()) + 24 * 60 * 60 * 1000);
+
+      if (!startDt || !endDt) {
+        return NextResponse.json({ success: false, message: 'Format waktu mulai atau selesai tidak valid.' }, { status: 400 });
+      }
+      if (endDt <= startDt) {
+        return NextResponse.json({ success: false, message: 'Jadwal waktu selesai harus setelah waktu mulai.' }, { status: 400 });
+      }
+      const rentangMenit = Math.floor((endDt.getTime() - startDt.getTime()) / (1000 * 60));
+      if (rentangMenit > 1440) {
+        return NextResponse.json({
+          success: false,
+          message: 'Jadwal pengerjaan tidak boleh lebih dari 1 hari (maksimal 24 jam).',
+        }, { status: 400 });
+      }
+      if (rentangMenit < durasiNum) {
+        return NextResponse.json({
+          success: false,
+          message: `Waktu tidak sinkron! Rentang jadwal ujian (${rentangMenit} menit) lebih kecil dari durasi pengerjaan yang ditentukan (${durasiNum} menit). Jadwal selesai minimal harus ${durasiNum} menit setelah waktu mulai.`,
+        }, { status: 400 });
       }
 
       const generatedToken = (token || generateRandomToken()).toUpperCase().trim();
 
       const newUjian = await prisma.ujian.create({
         data: {
-          kodeUjian: kodeUjian.trim(),
-          judul: judul.trim(),
+          kodeUjian: safeKodeUjian,
+          judul: String(judul).trim(),
           deskripsi: deskripsi?.trim() || null,
           mataPelajaranId: targetMapelId,
-          durasiMenit: Number(durasiMenit) || 90,
-          minSoal: minSoal ? parseInt(String(minSoal), 10) : null,
-          maxSoal: maxSoal ? parseInt(String(maxSoal), 10) : null,
-          minJawaban: minJawaban !== undefined && minJawaban !== '' ? parseInt(String(minJawaban), 10) : null,
-          waktuMulai: waktuMulai ? new Date(waktuMulai) : new Date(),
-          waktuSelesai: waktuSelesai
-            ? new Date(waktuSelesai)
-            : new Date(Date.now() + 24 * 60 * 60 * 1000),
+          durasiMenit: durasiNum,
+          minSoal: parsedMinSoal,
+          maxSoal: parsedMaxSoal,
+          minJawaban: parsedMinJawaban,
+          waktuMulai: startDt,
+          waktuSelesai: endDt,
           lockBrowser: lockBrowser !== false,
           modePenilaian: modePenilaian === 'SKALA_100' ? 'SKALA_100' : 'POIN_SOAL',
           acakSoal: acakSoal !== false,
@@ -1403,6 +1576,8 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      invalidateExamScheduleCaches(newUjian.id);
+
       return NextResponse.json({
         success: true,
         message: 'Tes baru berhasil dibuat dan didistribusikan ke peserta!',
@@ -1441,12 +1616,25 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, message: 'Data ujian tidak ditemukan.' }, { status: 404 });
       }
 
-      const finalDurasi = durasiMenit ? Number(durasiMenit) : existingUjian.durasiMenit;
-      const finalWaktuMulai = waktuMulai ? new Date(waktuMulai) : existingUjian.waktuMulai;
-      const finalWaktuSelesai = waktuSelesai ? new Date(waktuSelesai) : existingUjian.waktuSelesai;
+      const finalDurasi = durasiMenit !== undefined && durasiMenit !== '' ? Number(durasiMenit) : existingUjian.durasiMenit;
+      const finalWaktuMulai = waktuMulai ? parseExamScheduleDate(waktuMulai) : existingUjian.waktuMulai;
+      const finalWaktuSelesai = waktuSelesai ? parseExamScheduleDate(waktuSelesai) : existingUjian.waktuSelesai;
 
-      if (finalDurasi <= 0) {
-        return NextResponse.json({ success: false, message: 'Durasi ujian harus lebih besar dari 0 menit.' }, { status: 400 });
+      if (!Number.isFinite(finalDurasi) || finalDurasi <= 0 || finalDurasi > 1440) {
+        return NextResponse.json({ success: false, message: 'Durasi ujian harus antara 1 sampai 1440 menit.' }, { status: 400 });
+      }
+
+      const nextMinSoal = minSoal !== undefined ? (minSoal !== '' && minSoal !== null ? parseInt(String(minSoal), 10) : null) : existingUjian.minSoal;
+      const nextMaxSoal = maxSoal !== undefined ? (maxSoal !== '' && maxSoal !== null ? parseInt(String(maxSoal), 10) : null) : existingUjian.maxSoal;
+      const nextMinJawaban =
+        minJawaban !== undefined
+          ? (minJawaban !== '' && minJawaban !== null && String(minJawaban).trim() !== '0' ? parseInt(String(minJawaban), 10) : null)
+          : existingUjian.minJawaban;
+
+      const effectiveMapelId = targetMapelId || existingUjian.mataPelajaranId;
+      const quotaError = await validateExamQuestionQuotas(effectiveMapelId, nextMinSoal, nextMaxSoal, nextMinJawaban);
+      if (quotaError) {
+        return NextResponse.json({ success: false, message: quotaError }, { status: 400 });
       }
 
       if (finalWaktuMulai && finalWaktuSelesai) {
@@ -1478,12 +1666,12 @@ export async function POST(request: NextRequest) {
           judul: judul?.trim(),
           deskripsi: deskripsi?.trim() || null,
           mataPelajaranId: targetMapelId || undefined,
-          durasiMenit: durasiMenit ? Number(durasiMenit) : undefined,
-          minSoal: minSoal !== undefined ? (minSoal ? parseInt(String(minSoal), 10) : null) : undefined,
-          maxSoal: maxSoal !== undefined ? (maxSoal ? parseInt(String(maxSoal), 10) : null) : undefined,
-          minJawaban: minJawaban !== undefined ? (minJawaban !== '' ? parseInt(String(minJawaban), 10) : null) : undefined,
-          waktuMulai: waktuMulai ? new Date(waktuMulai) : undefined,
-          waktuSelesai: waktuSelesai ? new Date(waktuSelesai) : undefined,
+          durasiMenit: durasiMenit !== undefined && durasiMenit !== '' ? finalDurasi : undefined,
+          minSoal: minSoal !== undefined ? nextMinSoal : undefined,
+          maxSoal: maxSoal !== undefined ? nextMaxSoal : undefined,
+          minJawaban: minJawaban !== undefined ? nextMinJawaban : undefined,
+          waktuMulai: waktuMulai ? finalWaktuMulai ?? undefined : undefined,
+          waktuSelesai: waktuSelesai ? finalWaktuSelesai ?? undefined : undefined,
           lockBrowser: lockBrowser !== undefined ? lockBrowser : undefined,
           modePenilaian: modePenilaian !== undefined ? (modePenilaian === 'POIN_SOAL' ? 'POIN_SOAL' : 'SKALA_100') : undefined,
           acakSoal: acakSoal !== undefined ? acakSoal : undefined,
@@ -1545,6 +1733,8 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      invalidateExamScheduleCaches(ujianId);
+
       return NextResponse.json({
         success: true,
         message: 'Pengaturan Tes berhasil diperbarui!',
@@ -1557,13 +1747,17 @@ export async function POST(request: NextRequest) {
       const peserta = await prisma.pesertaUjian.findMany({ where: { ujianId }, select: { id: true } });
       const pesertaIds = peserta.map((p) => p.id);
 
+      const deleteOps: any[] = [];
       if (pesertaIds.length > 0) {
-        await prisma.jawabanPeserta.deleteMany({ where: { pesertaUjianId: { in: pesertaIds } } });
-        await prisma.logAktivitasUjian.deleteMany({ where: { pesertaUjianId: { in: pesertaIds } } });
-        await prisma.pesertaUjian.deleteMany({ where: { ujianId } });
+        deleteOps.push(prisma.jawabanPeserta.deleteMany({ where: { pesertaUjianId: { in: pesertaIds } } }));
+        deleteOps.push(prisma.logAktivitasUjian.deleteMany({ where: { pesertaUjianId: { in: pesertaIds } } }));
+        deleteOps.push(prisma.pesertaUjian.deleteMany({ where: { ujianId } }));
       }
-      await prisma.ujianKelas.deleteMany({ where: { ujianId } });
-      await prisma.ujian.delete({ where: { id: ujianId } });
+      deleteOps.push(prisma.ujianKelas.deleteMany({ where: { ujianId } }));
+      deleteOps.push(prisma.ujian.delete({ where: { id: ujianId } }));
+
+      await prisma.$transaction(deleteOps);
+      invalidateExamScheduleCaches(ujianId);
 
       return NextResponse.json({
         success: true,
@@ -1577,6 +1771,7 @@ export async function POST(request: NextRequest) {
         where: { id: ujianId },
         data: { status: status as any },
       });
+      invalidateExamScheduleCaches(ujianId);
       return NextResponse.json({
         success: true,
         message: 'Jadwal tes berhasil diarsipkan. Data pengerjaan dan nilai peserta tetap aman.',
@@ -1590,6 +1785,7 @@ export async function POST(request: NextRequest) {
         where: { id: ujianId },
         data: { status: 'DIJADWALKAN' },
       });
+      invalidateExamScheduleCaches(ujianId);
       return NextResponse.json({
         success: true,
         message: 'Jadwal tes berhasil diaktifkan kembali.',
@@ -1607,6 +1803,7 @@ export async function POST(request: NextRequest) {
         where: { id: { in: ids } },
         data: { status: 'NONAKTIF' },
       });
+      invalidateExamScheduleCaches();
 
       return NextResponse.json({
         success: true,
@@ -1624,6 +1821,7 @@ export async function POST(request: NextRequest) {
         where: { id: { in: ids } },
         data: { status: 'DIJADWALKAN' },
       });
+      invalidateExamScheduleCaches();
 
       return NextResponse.json({
         success: true,

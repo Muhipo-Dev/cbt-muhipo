@@ -5,7 +5,8 @@ import { generateSEBConfigFile } from '@/lib/seb-config';
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const ujianId = searchParams.get('ujianId');
+    const rawUjianId = searchParams.get('ujianId')?.trim() || '';
+    const ujianId = rawUjianId && /^[a-zA-Z0-9_-]{1,64}$/.test(rawUjianId) ? rawUjianId : null;
     
     // Ambil host dari request headers
     const host = request.headers.get('host') || 'localhost:4020';

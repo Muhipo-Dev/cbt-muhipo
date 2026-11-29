@@ -81,15 +81,18 @@ function renderSvgRadical(radicand: string, index: string = ''): string {
   const radicalPath = `M ${hookStart},14.5 L ${hookMid},13 L ${hookBottom},21.5 L ${roofStart},3.5 L ${roofEnd},3.5 L ${roofEnd},6`;
 
   const indexSvg = idxClean
-    ? `<text x="${hookStart}" y="11" font-size="9.5" font-family="KaTeX_Main, Times New Roman, Georgia, serif" font-weight="600" fill="currentColor">${escapeSvgXml(idxClean)}</text>`
+    ? `<text aria-hidden="true" x="${hookStart}" y="11" font-size="9.5" font-family="KaTeX_Main, Times New Roman, Georgia, serif" font-weight="600" fill="currentColor">${escapeSvgXml(idxClean)}</text>`
     : '';
 
-  const contentSvg = `<text x="${roofStart + 2.5}" y="19" font-size="14.5" font-family="KaTeX_Main, Times New Roman, Georgia, serif" fill="currentColor">${escapeSvgXml(radText)}</text>`;
+  const contentSvg = `<text aria-hidden="true" x="${roofStart + 2.5}" y="19" font-size="14.5" font-family="KaTeX_Main, Times New Roman, Georgia, serif" fill="currentColor">${escapeSvgXml(radText)}</text>`;
 
   const widthEm = (svgWidth / 16).toFixed(3);
   const heightEm = (height / 16).toFixed(3);
+  const ariaLabel = idxClean
+    ? `akar pangkat ${idxClean} dari ${radText}`
+    : `akar kuadrat dari ${radText}`;
 
-  return `<svg class="inline-math-svg inline-block align-middle" style="width:${widthEm}em;height:${heightEm}em;vertical-align:-0.28em;margin:0 0.08em;overflow:visible;" viewBox="0 0 ${svgWidth} ${height}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">${indexSvg}<path d="${radicalPath}" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />${contentSvg}</svg>`;
+  return `<svg role="img" aria-label="${escapeSvgXml(ariaLabel)}" class="inline-math-svg inline-block align-middle" style="width:${widthEm}em;height:${heightEm}em;vertical-align:-0.28em;margin:0 0.08em;overflow:visible;" viewBox="0 0 ${svgWidth} ${height}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg"><title>${escapeSvgXml(ariaLabel)}</title>${indexSvg}<path aria-hidden="true" d="${radicalPath}" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />${contentSvg}</svg>`;
 }
 
 /**
@@ -104,8 +107,9 @@ function renderSvgFraction(numerator: string, denominator: string): string {
   const centerX = width / 2;
   const widthEm = (width / 16).toFixed(3);
   const heightEm = (height / 16).toFixed(3);
+  const ariaLabel = `pecahan ${num} per ${den}`;
 
-  return `<svg class="inline-math-svg inline-block align-middle" style="width:${widthEm}em;height:${heightEm}em;vertical-align:-0.58em;margin:0 0.12em;overflow:visible;" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg"><text x="${centerX}" y="12" font-size="12.5" font-family="KaTeX_Main, Times New Roman, Georgia, serif" text-anchor="middle" fill="currentColor">${escapeSvgXml(num)}</text><line x1="2" y1="17" x2="${width - 2}" y2="17" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" /><text x="${centerX}" y="30" font-size="12.5" font-family="KaTeX_Main, Times New Roman, Georgia, serif" text-anchor="middle" fill="currentColor">${escapeSvgXml(den)}</text></svg>`;
+  return `<svg role="img" aria-label="${escapeSvgXml(ariaLabel)}" class="inline-math-svg inline-block align-middle" style="width:${widthEm}em;height:${heightEm}em;vertical-align:-0.58em;margin:0 0.12em;overflow:visible;" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg"><title>${escapeSvgXml(ariaLabel)}</title><text aria-hidden="true" x="${centerX}" y="12" font-size="12.5" font-family="KaTeX_Main, Times New Roman, Georgia, serif" text-anchor="middle" fill="currentColor">${escapeSvgXml(num)}</text><line aria-hidden="true" x1="2" y1="17" x2="${width - 2}" y2="17" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" /><text aria-hidden="true" x="${centerX}" y="30" font-size="12.5" font-family="KaTeX_Main, Times New Roman, Georgia, serif" text-anchor="middle" fill="currentColor">${escapeSvgXml(den)}</text></svg>`;
 }
 
 /**
@@ -113,8 +117,30 @@ function renderSvgFraction(numerator: string, denominator: string): string {
  * menjadi SVG radical mandiri atau KaTeX hybrid agar simbol akar SELALU membentuk garis atap akar sempurna,
  * baik untuk: 2\sqrt{3}, -5\sqrt{2}, \sqrt{x^2 + y^2}, 3 + 2\sqrt{5}, \sqrt[3]{27}, dsb.
  */
+/**
+ * Preprocessor ringan untuk notasi Kimia mhchem (\ce{...}) agar soal Kimia seperti
+ * \ce{H2SO4 + 2NaOH -> Na2SO4 + 2H2O}, \ce{Fe^{3+}}, \ce{H2O(l) <=> H+(aq) + OH-(aq)}
+ * dapat dirender sempurna oleh KaTeX standar tanpa error "Undefined control sequence \ce".
+ */
+function expandChemistryCeNotation(expr: string): string {
+  if (!expr.includes('\\ce{')) return expr;
+  return expr.replace(/\\ce\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_, body: string) => {
+    let chem = body.trim();
+    // Panah reaksi kimia
+    chem = chem
+      .replace(/<=>|<->/g, ' \\rightleftharpoons ')
+      .replace(/->/g, ' \\rightarrow ')
+      .replace(/<-/g, ' \\leftarrow ');
+    // Indeks bawah otomatis setelah huruf/kurung tutup (misal H2SO4 -> H_{2}SO_{4}, Ca(OH)2 -> Ca(OH)_{2})
+    chem = chem.replace(/([A-Za-z)\]])(\d+)/g, '$1_{$2}');
+    // Muatan ion sederhana setelah spasi/huruf (misal Fe3+ -> Fe^{3+}, SO4^2- -> SO4^{2-})
+    chem = chem.replace(/\^([0-9]*[+-])/g, '^{$1}');
+    return `\\mathrm{${chem}}`;
+  });
+}
+
 function replaceInlineRadicalsInMath(mathExpr: string, displayMode = false): string {
-  const trimmed = mathExpr.trim();
+  const trimmed = expandChemistryCeNotation(mathExpr.trim());
 
   // 1. Pecahan + Akar langsung: misal \frac{1}{4}\sqrt{14} atau -\frac{2}{3}\sqrt{6}
   const signedFracSqrt = trimmed.match(/^([+\-]?\s*)\\frac\{([^{}]+)\}\{([^{}]+)\}\s*\\sqrt(?:\[([^\]]+)\])?\{([^{}]+)\}$/);
@@ -188,7 +214,7 @@ function replaceInlineRadicalsInMath(mathExpr: string, displayMode = false): str
           htmlParts += katex.renderToString(before, {
             displayMode: false,
             throwOnError: false,
-            output: 'html',
+            output: 'htmlAndMathml',
             trust: true,
           });
         }
@@ -201,7 +227,7 @@ function replaceInlineRadicalsInMath(mathExpr: string, displayMode = false): str
         htmlParts += katex.renderToString(after, {
           displayMode: false,
           throwOnError: false,
-          output: 'html',
+          output: 'htmlAndMathml',
           trust: true,
         });
       }
@@ -211,11 +237,12 @@ function replaceInlineRadicalsInMath(mathExpr: string, displayMode = false): str
   }
 
   // 5. Fallback ke KaTeX standar (termasuk untuk \sqrt{\frac{a}{b}} atau \frac{\sqrt{3}}{2})
-  //    CSS globals.css telah diperbaiki agar SVG internal KaTeX & garis vinculum (.sqrt-line) tampil 100% utuh!
+  //    output: 'htmlAndMathml' agar screen reader (Windows Narrator, NVDA, JAWS, VoiceOver, TalkBack)
+  //    dapat membaca struktur rumus matematika melalui layer MathML.
   return katex.renderToString(trimmed, {
     displayMode,
     throwOnError: false,
-    output: 'html',
+    output: 'htmlAndMathml',
     trust: true,
   });
 }
@@ -339,9 +366,9 @@ export const MathRenderer: React.FC<MathRendererProps> = React.memo(({ content, 
           (_, a, b, rad) => `$\\frac{${a}}{${b}}${rad}$`
         );
 
-        // Bungkus ekspresi LaTeX mentah yang belum diapit $...$ (termasuk koefisien di depan \sqrt seperti 2\sqrt{3}, -5\sqrt{2}, \dfrac, \tfrac)
+        // Bungkus ekspresi LaTeX mentah yang belum diapit $...$ (Matematika, Kimia \ce/\rightleftharpoons, Fisika \vec/\Delta/\Omega/\mu/\lambda/\rho)
         seg = seg.replace(
-          /((?:[+\-]?\d+(?:[.,]\d+)?\s*|[a-zA-Z]\s*)?\\(?:frac|dfrac|tfrac|cfrac|sqrt|sum|int|lim|prod|pm|times|cdot|div|le|ge|neq|approx|alpha|beta|gamma|delta|theta|pi|sigma|omega)(?:\[[^\[\]]*\]|\{(?:[^{}]|\{[^{}]*\})*\}|[a-zA-Z0-9+\-*/=(),.^_\\])*)/g,
+          /((?:[+\-]?\d+(?:[.,]\d+)?\s*|[a-zA-Z]\s*)?\\(?:ce|frac|dfrac|tfrac|cfrac|sqrt|vec|hat|bar|sum|int|lim|prod|pm|times|cdot|div|le|ge|neq|approx|equiv|propto|infty|partial|nabla|rightarrow|leftarrow|leftrightarrow|rightleftharpoons|xrightarrow|uparrow|downarrow|alpha|beta|gamma|delta|Delta|theta|Theta|pi|Pi|sigma|Sigma|omega|Omega|mu|lambda|Lambda|rho|phi|Phi|psi|Psi|tau|eta|varepsilon|circ)(?:\[[^\[\]]*\]|\{(?:[^{}]|\{[^{}]*\})*\}|[a-zA-Z0-9+\-*/=(),.^_\\])*)/g,
           (match) => `$${match.trim()}$`
         );
 
@@ -400,17 +427,63 @@ export const MathRenderer: React.FC<MathRendererProps> = React.memo(({ content, 
       `<img src="$2" alt="$1" class="cbt-zoomable-media my-2 max-h-72 max-w-full mx-auto object-contain cursor-zoom-in" />`
     );
 
-    // 7. Auto-wrap raw Aksara Jawa yang belum dibungkus tag HTML
-    formatted = formatted.replace(
-      /(?<!<[^>]*)([\uA980-\uA9DF][\uA980-\uA9DF\s\uA9C0-\uA9CF]*[\uA980-\uA9DF]|[\uA980-\uA9DF])/g,
-      `<span class="font-javanese-inline">$1</span>`
-    );
+    // 7 & 8. Auto-wrap raw Aksara Jawa & Teks Arab HANYA pada text node di luar tag HTML,
+    //         atribut HTML, <title> SVG, dan elemen yang sudah dibungkus .font-arabic / .font-javanese
+    //         (menghindari lookbehind variable-length yang lambat/bermasalah di WebView/Safari lawas).
+    const wrapScriptTextNodes = (htmlStr: string): string => {
+      const tokens = htmlStr.split(/(<[^>]+>)/g);
+      let skipDepth = 0;
+      const skipTagStack: string[] = [];
 
-    // 8. Auto-wrap raw Teks Arab yang belum dibungkus tag HTML agar harakat dan arah RTL sempurna
-    formatted = formatted.replace(
-      /(?<!<[^>]*)([\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF][\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\s\u060C\u061B\u061F\u0640\u0660-\u0669\u06F0-\u06F9]*[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\u0660-\u0669\u06F0-\u06F9]|[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF])/g,
-      `<bdi class="font-arabic-inline" dir="rtl">$1</bdi>`
-    );
+      for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (!tok) continue;
+        if (i % 2 === 1) {
+          // HTML tag
+          const closeMatch = tok.match(/^<\/\s*([a-zA-Z0-9-]+)/);
+          if (closeMatch) {
+            const tagName = closeMatch[1].toLowerCase();
+            if (skipTagStack.length > 0 && skipTagStack[skipTagStack.length - 1] === tagName) {
+              skipTagStack.pop();
+              skipDepth = skipTagStack.length;
+            }
+          } else if (!tok.endsWith('/>')) {
+            const openMatch = tok.match(/^<\s*([a-zA-Z0-9-]+)/);
+            if (openMatch) {
+              const tagName = openMatch[1].toLowerCase();
+              const isSkipTag =
+                tagName === 'title' ||
+                tagName === 'script' ||
+                tagName === 'style' ||
+                tagName === 'bdi' ||
+                /font-arabic|font-javanese/.test(tok);
+              if (isSkipTag) {
+                skipTagStack.push(tagName);
+                skipDepth = skipTagStack.length;
+              }
+            }
+          }
+        } else if (skipDepth === 0) {
+          let chunk = tok;
+          if (JAVANESE_REGEX.test(chunk)) {
+            chunk = chunk.replace(
+              /([\uA980-\uA9DF][\uA980-\uA9DF\s\uA9C0-\uA9CF]*[\uA980-\uA9DF]|[\uA980-\uA9DF])/g,
+              `<span class="font-javanese-inline">$1</span>`
+            );
+          }
+          if (ARABIC_REGEX.test(chunk)) {
+            chunk = chunk.replace(
+              /([\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF][\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\s\u060C\u061B\u061F\u0640\u0660-\u0669\u06F0-\u06F9]*[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\u0660-\u0669\u06F0-\u06F9]|[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF])/g,
+              `<bdi class="font-arabic-inline" dir="rtl">$1</bdi>`
+            );
+          }
+          tokens[i] = chunk;
+        }
+      }
+      return tokens.join('');
+    };
+
+    formatted = wrapScriptTextNodes(formatted);
 
     // 9. Dukung line breaks (spasi ke bawah / baris baru)
     formatted = formatted.replace(/\n/g, '<br />');

@@ -433,8 +433,8 @@ export function ModulSoalView({
     const file = e.target.files?.[0]
     if (!file || !uploadingTarget) return
 
-    // Cek batas ukuran maksimal 300MB
-    const MAX_SIZE_MB = 300
+    // Cek batas ukuran maksimal 200MB
+    const MAX_SIZE_MB = 200
     if (file.size > MAX_SIZE_MB * 1024 * 1024) {
       showNotification('Ukuran Terlalu Besar', `Ukuran file (${(file.size / (1024 * 1024)).toFixed(1)} MB) melebihi batas maksimal ${MAX_SIZE_MB} MB.`, 'error')
       if (mediaUploadInputRef.current) mediaUploadInputRef.current.value = ''
@@ -537,13 +537,38 @@ export function ModulSoalView({
       setPertanyaan((prev) => prev + text)
       return
     }
-    if (editorRef.current) {
-      editorRef.current.focus()
+    const el = editorRef.current
+    if (!el) {
+      setPertanyaan((prev) => prev + text)
+      return
     }
-    document.execCommand('insertHTML', false, text)
-    if (editorRef.current) {
-      setPertanyaan(editorRef.current.innerHTML)
+    const beforeHtml = el.innerHTML
+    el.focus()
+    try {
+      const sel = window.getSelection()
+      const frag = document.createRange().createContextualFragment(text)
+      const lastNode = frag.lastChild
+      if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+        const range = sel.getRangeAt(0)
+        range.deleteContents()
+        range.insertNode(frag)
+        if (lastNode) {
+          const afterRange = document.createRange()
+          afterRange.setStartAfter(lastNode)
+          afterRange.collapse(true)
+          sel.removeAllRanges()
+          sel.addRange(afterRange)
+        }
+      } else {
+        el.appendChild(frag)
+      }
+    } catch {
+      // Fallback di bawah
     }
+    if (el.innerHTML === beforeHtml) {
+      el.insertAdjacentHTML('beforeend', text)
+    }
+    setPertanyaan(el.innerHTML)
   }
 
   // Quick KaTeX Formula Templates
@@ -572,19 +597,29 @@ export function ModulSoalView({
     { label: 'Pi (π)', snippet: '$\\pi$ ', preview: 'π' },
     { label: 'Delta (Δ)', snippet: '$\\Delta$ ', preview: 'Δ' },
     { label: 'Omega (Ω)', snippet: '$\\Omega$ ', preview: 'Ω' },
+    { label: 'Mikro (μ)', snippet: '$\\mu$ ', preview: 'μ' },
+    { label: 'Lambda (λ)', snippet: '$\\lambda$ ', preview: 'λ' },
+    { label: 'Rho (ρ)', snippet: '$\\rho$ ', preview: 'ρ' },
+    { label: 'Vektor', snippet: '$\\vec{F}$ ', preview: 'F⃗' },
+    { label: 'Notasi Ilmiah', snippet: '$3 \\times 10^{8}$ ', preview: '×10⁸' },
+    { label: 'Reaksi Kimia (→)', snippet: '$\\rightarrow$ ', preview: '→' },
+    { label: 'Kesetimbangan (⇌)', snippet: '$\\rightleftharpoons$ ', preview: '⇌' },
+    { label: 'Rumus Kimia', snippet: '$\\ce{H2SO4 + 2NaOH -> Na2SO4 + 2H2O}$ ', preview: 'H₂SO₄' },
+    { label: 'Ion Kimia', snippet: '$\\ce{SO4^{2-}}$ ', preview: 'SO₄²⁻' },
+    { label: 'Isotop', snippet: '$^{14}_{6}\\mathrm{C}$ ', preview: '¹⁴₆C' },
   ]
 
-  // Quick Arabic Characters & Harakat Templates
+  // Quick Arabic Characters & Harakat Templates (tanpa spasi di depan harakat agar langsung menempel pada huruf sebelumnya!)
   const arabicQuickTemplates = [
     { label: 'Bismillah', snippet: 'بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيْمِ ' },
-    { label: 'Fathah', snippet: ' \u064E' },
-    { label: 'Kasrah', snippet: ' \u0650' },
-    { label: 'Dhammah', snippet: ' \u064F' },
-    { label: 'Fathatain', snippet: ' \u064B' },
-    { label: 'Kasratain', snippet: ' \u064D' },
-    { label: 'Dhammatain', snippet: ' \u064C' },
-    { label: 'Sukun', snippet: ' \u0652' },
-    { label: 'Tasydid', snippet: ' \u0651' },
+    { label: 'Fathah', snippet: '\u064E' },
+    { label: 'Kasrah', snippet: '\u0650' },
+    { label: 'Dhammah', snippet: '\u064F' },
+    { label: 'Fathatain', snippet: '\u064B' },
+    { label: 'Kasratain', snippet: '\u064D' },
+    { label: 'Dhammatain', snippet: '\u064C' },
+    { label: 'Sukun', snippet: '\u0652' },
+    { label: 'Tasydid', snippet: '\u0651' },
     { label: 'Tanda Ayat', snippet: ' ۝ ' },
     { label: 'Alif Khanjariyah', snippet: '\u0670' },
     { label: 'Hamzah', snippet: 'ء' },
@@ -636,8 +671,8 @@ export function ModulSoalView({
     const file = e.target.files?.[0]
     if (!file) return
 
-    if (file.size > 300 * 1024 * 1024) {
-      showNotification('Ukuran Terlalu Besar', `Ukuran file audio (${(file.size / (1024 * 1024)).toFixed(1)} MB) melebihi batas maksimal 300 MB.`, 'error')
+    if (file.size > 200 * 1024 * 1024) {
+      showNotification('Ukuran Terlalu Besar', `Ukuran file audio (${(file.size / (1024 * 1024)).toFixed(1)} MB) melebihi batas maksimal 200 MB.`, 'error')
       if (audioInputRef.current) audioInputRef.current.value = ''
       return
     }
@@ -775,7 +810,7 @@ export function ModulSoalView({
           soalId: editingSoalId || undefined,
           tipeSoal,
           pertanyaan: finalPertanyaan,
-          bobot: Number(bobot) || 1.0,
+          bobot: 1.0,
           mediaAudio: mediaAudio || null,
           mediaGambar: null,
           opsiJawaban: payloadOpsiJawaban,
@@ -1040,7 +1075,7 @@ export function ModulSoalView({
                 <div>
                   <h3 className="text-xs sm:text-sm font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    <span>Input Cepat Otomasi AI (ChatGPT Task / Gemini Task — Teks, Markdown &amp; JSON)</span>
+                    <span>Input Cepat Otomasi AI (ChatGPT, Gemini &amp; Claude — Teks, Markdown &amp; JSON)</span>
                   </h3>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                     Tempelkan daftar soal bernomor (<code>1. ... A. ... Kunci: B</code>) atau array JSON. Mendukung penuh rumus{' '}
@@ -1311,7 +1346,7 @@ export function ModulSoalView({
                     type="button"
                     onClick={() => triggerMediaUpload({ type: 'pertanyaan' })}
                     className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-blue-600 dark:text-blue-400 font-bold"
-                    title="Upload & Kompres Gambar/Media ke Pertanyaan (Maks 300MB)"
+                    title="Upload & Kompres Gambar/Media ke Pertanyaan (Maks 200MB)"
                   >
                     <ImageIcon className="w-3.5 h-3.5" />
                   </button>
@@ -1653,23 +1688,24 @@ export function ModulSoalView({
                   onPaste={async (e) => {
                     const items = Array.from(e.clipboardData?.items || [])
                     const imageItem = items.find((item) => item.type.startsWith('image/'))
-                    if (imageItem) {
+                    const files = Array.from(e.clipboardData?.files || [])
+                    const imageFileFromList = files.find((f) => f.type.startsWith('image/'))
+                    const file = imageItem?.getAsFile() || imageFileFromList || null
+                    if (file) {
                       e.preventDefault()
-                      const file = imageItem.getAsFile()
-                      if (file) {
-                        try {
-                          const formData = new FormData()
-                          formData.append('file', file)
-                          const res = await fetch('/api/upload', { method: 'POST', body: formData })
-                          const data = await res.json()
-                          if (res.ok && data?.url) {
-                            insertTextAtCursor(
-                              `<img src="${data.url}" alt="Gambar Soal" class="cbt-zoomable-media my-2 max-h-72 max-w-full object-contain cursor-zoom-in" />`
-                            )
-                          }
-                        } catch {
-                          // Abaikan jika gagal upload
+                      try {
+                        const formData = new FormData()
+                        formData.append('file', file)
+                        const res = await fetch('/api/admin/files', { method: 'POST', body: formData })
+                        const data = await res.json()
+                        const uploadedUrl = data?.data?.[0]?.url || data?.url
+                        if (res.ok && uploadedUrl) {
+                          insertTextAtCursor(
+                            `<img src="${uploadedUrl}" alt="Gambar Soal" class="cbt-zoomable-media my-2 max-h-72 max-w-full object-contain cursor-zoom-in" />`
+                          )
                         }
+                      } catch {
+                        // Abaikan jika gagal upload
                       }
                       return
                     }
@@ -1842,39 +1878,77 @@ export function ModulSoalView({
                   {inlineOpsiList.map((opt, idx) => (
                     <div key={opt.label} className="space-y-1">
                       <div className="flex items-center gap-2">
-                        <label
-                          className="flex items-center gap-1.5 shrink-0 cursor-pointer select-none min-w-[56px]"
-                          title="Tandai sebagai Kunci Jawaban Benar"
-                        >
-                          <input
-                            id={`inline-kunci-${opt.label}`}
-                            data-ai-field={`kunci-${opt.label}`}
-                            type={tipeSoal === 'PG' ? 'radio' : 'checkbox'}
-                            name="inline_kunci_jawaban"
-                            checked={opt.isBenar}
-                            onChange={(e) => {
-                              const checked = e.target.checked
-                              setInlineOpsiList((prev) =>
-                                prev.map((item, i) => {
-                                  if (tipeSoal === 'PG') {
-                                    return { ...item, isBenar: i === idx }
-                                  }
-                                  return i === idx ? { ...item, isBenar: checked } : item
-                                })
-                              )
-                            }}
-                            className="w-4 h-4 accent-emerald-600 cursor-pointer"
-                          />
-                          <span
-                            className={`px-2 py-0.5 rounded text-xs font-bold ${
-                              opt.isBenar
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                            }`}
+                        {tipeSoal === 'BENAR_SALAH_KOMPLEKS' ? (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="px-2 py-0.5 rounded text-xs font-bold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                              {idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInlineOpsiList((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, isBenar: true } : item))
+                                )
+                              }
+                              className={`min-h-[32px] px-2.5 py-1 rounded text-xs font-bold border transition-colors cursor-pointer touch-manipulation ${
+                                opt.isBenar
+                                  ? 'bg-emerald-600 border-emerald-600 text-white'
+                                  : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-white/20 text-slate-600 dark:text-slate-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
+                              }`}
+                            >
+                              Benar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInlineOpsiList((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, isBenar: false } : item))
+                                )
+                              }
+                              className={`min-h-[32px] px-2.5 py-1 rounded text-xs font-bold border transition-colors cursor-pointer touch-manipulation ${
+                                !opt.isBenar
+                                  ? 'bg-rose-600 border-rose-600 text-white'
+                                  : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-white/20 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/30'
+                              }`}
+                            >
+                              Salah
+                            </button>
+                          </div>
+                        ) : (
+                          <label
+                            className="flex items-center gap-1.5 shrink-0 cursor-pointer select-none min-w-[56px]"
+                            title="Tandai sebagai Kunci Jawaban Benar"
                           >
-                            {opt.label}
-                          </span>
-                        </label>
+                            <input
+                              id={`inline-kunci-${opt.label}`}
+                              data-ai-field={`kunci-${opt.label}`}
+                              type={tipeSoal === 'PG' ? 'radio' : 'checkbox'}
+                              name="inline_kunci_jawaban"
+                              checked={opt.isBenar}
+                              onChange={(e) => {
+                                const checked = e.target.checked
+                                setInlineOpsiList((prev) =>
+                                  prev.map((item, i) => {
+                                    if (tipeSoal === 'PG') {
+                                      return { ...item, isBenar: i === idx }
+                                    }
+                                    return i === idx ? { ...item, isBenar: checked } : item
+                                  })
+                                )
+                              }}
+                              className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                            />
+                            <span
+                              className={`px-2 py-0.5 rounded text-xs font-bold ${
+                                opt.isBenar
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {opt.label}
+                            </span>
+                          </label>
+                        )}
                         <input
                           id={`inline-opsi-${opt.label}`}
                           data-ai-field={`opsi-${opt.label}`}
@@ -2157,7 +2231,6 @@ export function ModulSoalView({
                             <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold text-slate-600 dark:text-slate-300">
                               Tipe: {soal.tipeSoal}
                             </span>
-                            <span>Bobot: {soal.bobot}</span>
                             {optionCount > 0 && <span>• {optionCount} Opsi</span>}
                           </div>
                         </td>

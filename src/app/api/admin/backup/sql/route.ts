@@ -50,14 +50,11 @@ function sqlEscapeValue(val: any): string {
     val = JSON.stringify(val);
   }
 
-  // Escape special characters in strings for standard MySQL / HeidiSQL
+  // Standar PostgreSQL (standard_conforming_strings = on):
+  // Tanda kutip tunggal di-escape menjadi '' tanpa mengubah backslash LaTeX (\frac, \sqrt)!
   const str = String(val)
-    .replace(/\\/g, '\\\\')
-    .replace(/'/g, "\\'")
-    .replace(/\0/g, '\\0')
-    .replace(/\n/g, '\\n')
-    .replace(/\r/g, '\\r')
-    .replace(/\x1a/g, '\\Z');
+    .replace(/\0/g, '')
+    .replace(/'/g, "''");
 
   return `'${str}'`;
 }
@@ -140,7 +137,7 @@ export async function GET(request: NextRequest) {
     sqlDump += `-- End of CBT MUHIPO Database Dump\n`;
     sqlDump += `-- ========================================================\n`;
 
-    const filename = `CBT_MUHIPO_MYSQL_DUMP_${dateStr}.sql`;
+    const filename = `CBT_MUHIPO_POSTGRES_DUMP_${dateStr}.sql`;
     const headers = new Headers();
     headers.set('Content-Type', 'application/sql; charset=utf-8');
     headers.set('Content-Disposition', `attachment; filename="${filename}"`);

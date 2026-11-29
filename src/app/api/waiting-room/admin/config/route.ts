@@ -5,7 +5,7 @@ import { getSessionUser } from '@/lib/auth';
 export async function POST(req: NextRequest) {
   try {
     const user = await getSessionUser();
-    if (!user || user.role !== 'ADMIN') {
+    if (!user || !['SUPERADMIN', 'ADMIN'].includes(user.role)) {
       return NextResponse.json({ error: 'Unauthorized: Admin only' }, { status: 403 });
     }
 

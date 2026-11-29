@@ -84,7 +84,7 @@ export async function GET() {
 
     return NextResponse.json({
       success: true,
-      system: 'CBT v2 SMA Muhipo — AI Admin Automation Protocol',
+      system: 'CBT v2 SMA Muhipo — AI Admin Automation Protocol (ChatGPT Task, Gemini Task, Claude)',
       guideUrl: '/llms.txt',
       authenticatedAs: {
         userId: user.userId,
@@ -116,6 +116,20 @@ export async function GET() {
         openAIQuickImportButton: '#btn-toggle-ai-quick-import',
         aiQuickImportTextarea: '#ai-quick-import-textarea',
         aiQuickImportSubmitButton: '#ai-quick-import-submit',
+        tesSelectTopik: '#select-tes-topik',
+        tesInputJudul: '#input-tes-judul',
+        tesInputDurasi: '#input-tes-durasi',
+        tesInputWaktuMulai: '#input-tes-waktu-mulai',
+        tesInputWaktuSelesai: '#input-tes-waktu-selesai',
+        tesMinSoal: '#tes-min-soal',
+        tesMaxSoal: '#tes-max-soal',
+        tesMinJawaban: '#tes-min-jawaban',
+        tesModePenilaian: '#select-tes-mode-penilaian',
+        tesSubmitCreateButton: '#btn-simpan-tes',
+        tesEditMinSoal: '#edit-tes-min-soal',
+        tesEditMaxSoal: '#edit-tes-max-soal',
+        tesEditMinJawaban: '#edit-tes-min-jawaban',
+        tesSubmitUpdateButton: '#btn-simpan-edit-tes',
       },
       mathConventions: {
         supportedDelimiters: ['$...$', '$$...$$', '\\(...\\)', '\\[...\\]'],
@@ -128,6 +142,7 @@ export async function GET() {
         'PG (Pilihan Ganda 1 jawaban benar)',
         'PG_KOMPLEKS (Pilihan Ganda Kompleks >1 jawaban benar)',
         'BENAR_SALAH (Pernyataan Benar / Salah)',
+        'BENAR_SALAH_KOMPLEKS (Pernyataan Majemuk Benar / Salah per baris)',
         'ISIAN (Isian Singkat auto-grading)',
         'ESAI (Uraian / Essay)',
         'MENJODOHKAN (Pasangan kiri => kanan)',
@@ -170,7 +185,7 @@ export async function GET() {
         },
         createJadwalUjian: {
           endpoint: 'POST /api/admin',
-          rule: 'Selisih waktuSelesai - waktuMulai wajib >= durasiMenit (dalam menit)',
+          rule: 'Selisih waktuSelesai - waktuMulai wajib >= durasiMenit (dalam menit); minSoal <= maxSoal; minJawaban wajib <= min(minSoal, maxSoal, jumlahSoalTopik) dan >= 1 (atau null/kosong untuk bebas submit).',
           body: {
             action: 'CREATE_UJIAN',
             mataPelajaranId: '<id_topik>',
@@ -178,6 +193,9 @@ export async function GET() {
             durasiMenit: 90,
             waktuMulai: '2026-11-26T07:30',
             waktuSelesai: '2026-11-26T10:30',
+            minSoal: null,
+            maxSoal: 40,
+            minJawaban: 30,
             kelasIds: ['<id_kelas_1>'],
             lockBrowser: true,
             acakSoal: true,
