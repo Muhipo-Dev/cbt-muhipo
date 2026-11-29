@@ -513,6 +513,29 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
   try {
     const { action } = body;
 
+    const ADMIN_ONLY_ACTIONS = new Set([
+      'CREATE_USER',
+      'UPDATE_USER',
+      'DELETE_USER',
+      'DELETE_ALL_SISWA',
+      'BULK_DELETE_SISWA',
+      'DELETE_SISWA',
+      'PERMANENT_DELETE_MAPEL',
+      'PERMANENT_DELETE_TOPIK',
+      'BULK_PERMANENT_DELETE_MAPEL',
+      'BULK_PERMANENT_DELETE_TOPIK',
+      'EMPTY_TRASH_MAPEL',
+      'EMPTY_TRASH_TOPIK',
+      'DELETE_UJIAN',
+      'DELETE_KELAS',
+    ]);
+    if (ADMIN_ONLY_ACTIONS.has(action) && !['SUPERADMIN', 'ADMIN'].includes(user.role)) {
+      return NextResponse.json(
+        { success: false, message: 'Forbidden: Aksi ini hanya dapat dilakukan oleh Administrator / Super Admin.' },
+        { status: 403 }
+      );
+    }
+
     // --- 1. CRUD PESERTA & IMPORT EXCEL ---
     if (action === 'CREATE_SISWA') {
       const {
@@ -526,6 +549,13 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
         jenisKelamin,
       } = body;
       const cleanUsername = (username || nomorPeserta || '').trim();
+      if (!cleanUsername) {
+        return NextResponse.json({ success: false, message: 'Username / Nomor Peserta wajib diisi.' }, { status: 400 });
+      }
+      const existingSiswa = await prisma.user.findUnique({ where: { username: cleanUsername } });
+      if (existingSiswa) {
+        return NextResponse.json({ success: false, message: `Username "${cleanUsername}" sudah terdaftar.` }, { status: 400 });
+      }
       const rawPassword = (password || cleanUsername || '123456').trim();
       const hashedPassword = await bcrypt.hash(rawPassword, 10);
 
@@ -559,14 +589,18 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
         jenisKelamin,
       } = body;
 
+      if (!id || typeof id !== 'string') {
+        return NextResponse.json({ success: false, message: 'ID peserta wajib disertakan.' }, { status: 400 });
+      }
+
       const updateData: any = {
         name: name?.trim(),
         username: username?.trim(),
-        nomorPeserta: nomorPeserta?.trim() || null,
-        kelasId: kelasId || null,
+        nomorPeserta: nomorPeserta !== undefined ? (nomorPeserta?.trim() || null) : undefined,
+        kelasId: kelasId !== undefined ? (kelasId || null) : undefined,
         ruangUjian: ruangUjian !== undefined ? (ruangUjian?.trim() || null) : undefined,
         sesiUjian: sesiUjian !== undefined ? (Number(sesiUjian) || 1) : undefined,
-        jenisKelamin: jenisKelamin === 'P' ? 'P' : 'L',
+        jenisKelamin: jenisKelamin !== undefined ? (jenisKelamin === 'P' ? 'P' : 'L') : undefined,
       };
 
       if (password && password.trim() !== '') {
@@ -584,6 +618,9 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
 
     if (action === 'DELETE_SISWA') {
       const { id } = body;
+      if (!id || typeof id !== 'string') {
+        return NextResponse.json({ success: false, message: 'ID peserta wajib disertakan.' }, { status: 400 });
+      }
       await prisma.user.delete({ where: { id } });
       return NextResponse.json({ success: true, message: 'Peserta berhasil dihapus' });
     }
@@ -615,157 +652,6 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
         success: true,
         message: `Seluruh data peserta (${res.count} siswa) berhasil dikosongkan.`,
       });
-    }
-
-    // --- 1.1 CRUD PENGGUNA STAFF & HAK AKSES (SUPERADMIN, ADMIN, GURU, PROKTOR) ---
-    if (action === 'CREATE_USER') {
-      const {
-        username,
-        password,
-        name,
-        role,
-        nip,
-        ruangUjian,
-        sesiUjian,
-        jenisKelamin,
-      } = body;
-
-      const cleanUsername = (username || '').trim();
-      if (!cleanUsername) {
-        return NextResponse.json({ success: false, message: 'Username wajib diisi.' }, { status: 400 });
-      }
-
-      const existing = await prisma.user.findFirst({
-        where: { username: cleanUsername },
-      });
-      if (existing) {
-        return NextResponse.json({ success: false, message: `Username "${cleanUsername}" sudah digunakan.` }, { status: 400 });
-      }
-
-      const allowedRoles = ['SUPERADMIN', 'ADMIN', 'GURU', 'PROKTOR', 'SISWA'];
-      const targetRole = allowedRoles.includes(role) ? role : 'ADMIN';
-      const rawPassword = (password || '123456').trim();
-      const hashedPassword = await bcrypt.hash(rawPassword, 10);
-
-      const newUser = await prisma.user.create({
-        data: {
-          username: cleanUsername,
-          password: hashedPassword,
-          name: name?.trim() || 'Pengguna Baru',
-          role: targetRole,
-          nip: nip?.trim() || null,
-          ruangUjian: ruangUjian?.trim() || null,
-          sesiUjian: Number(sesiUjian) || 1,
-          jenisKelamin: jenisKelamin === 'P' ? 'P' : 'L',
-        },
-      });
-
-      return NextResponse.json({
-        success: true,
-        message: `Pengguna ${newUser.name} (${newUser.role}) berhasil ditambahkan.`,
-        data: newUser,
-      });
-    }
-
-    if (action === 'UPDATE_USER') {
-      const {
-        userId,
-        id,
-        username,
-        password,
-        name,
-        role,
-        nip,
-        ruangUjian,
-        sesiUjian,
-        jenisKelamin,
-      } = body;
-
-      const targetId = userId || id;
-      if (!targetId) {
-        return NextResponse.json({ success: false, message: 'ID pengguna tidak valid.' }, { status: 400 });
-      }
-
-      const existing = await prisma.user.findUnique({
-        where: { id: targetId },
-      });
-      if (!existing) {
-        return NextResponse.json({ success: false, message: 'Pengguna tidak ditemukan.' }, { status: 404 });
-      }
-
-      const cleanUsername = (username || existing.username).trim();
-      if (cleanUsername !== existing.username) {
-        const duplicate = await prisma.user.findFirst({
-          where: { username: cleanUsername, NOT: { id: targetId } },
-        });
-        if (duplicate) {
-          return NextResponse.json({ success: false, message: `Username "${cleanUsername}" sudah digunakan.` }, { status: 400 });
-        }
-      }
-
-      const updateData: any = {
-        name: name?.trim() || existing.name,
-        username: cleanUsername,
-        nip: nip !== undefined ? (nip?.trim() || null) : existing.nip,
-        ruangUjian: ruangUjian !== undefined ? (ruangUjian?.trim() || null) : existing.ruangUjian,
-        sesiUjian: sesiUjian !== undefined ? Number(sesiUjian) || 1 : existing.sesiUjian,
-        jenisKelamin: jenisKelamin ? (jenisKelamin === 'P' ? 'P' : 'L') : existing.jenisKelamin,
-      };
-
-      if (role && ['SUPERADMIN', 'ADMIN', 'GURU', 'PROKTOR', 'SISWA'].includes(role)) {
-        updateData.role = role;
-      }
-
-      if (password && password.trim() !== '') {
-        updateData.password = await bcrypt.hash(password.trim(), 10);
-      }
-
-      const updated = await prisma.user.update({
-        where: { id: targetId },
-        data: updateData,
-      });
-
-      return NextResponse.json({
-        success: true,
-        message: `Data hak akses pengguna ${updated.name} berhasil diperbarui.`,
-        data: updated,
-      });
-    }
-
-    if (action === 'DELETE_USER') {
-      const { userId, id } = body;
-      const targetId = userId || id;
-      if (!targetId) {
-        return NextResponse.json({ success: false, message: 'ID pengguna tidak valid.' }, { status: 400 });
-      }
-
-      if (targetId === user.userId) {
-        return NextResponse.json({ success: false, message: 'Tidak dapat menghapus akun Anda sendiri yang sedang aktif digunakan.' }, { status: 400 });
-      }
-
-      await prisma.guruMataPelajaran.deleteMany({ where: { guruId: targetId } });
-      await prisma.guruKelas.deleteMany({ where: { guruId: targetId } });
-      await prisma.logAktivitasUjian.deleteMany({ where: { userId: targetId } });
-      await prisma.user.delete({ where: { id: targetId } });
-
-      return NextResponse.json({ success: true, message: 'Pengguna berhasil dihapus dari sistem.' });
-    }
-
-    if (action === 'RESET_PASSWORD') {
-      const { userId, id, newPassword } = body;
-      const targetId = userId || id;
-      const pass = (newPassword || '123456').trim();
-      if (!targetId) {
-        return NextResponse.json({ success: false, message: 'ID pengguna tidak valid.' }, { status: 400 });
-      }
-
-      const hashedPassword = await bcrypt.hash(pass, 10);
-      await prisma.user.update({
-        where: { id: targetId },
-        data: { password: hashedPassword, plainPassword: pass },
-      });
-
-      return NextResponse.json({ success: true, message: `Kata sandi berhasil direset menjadi "${pass}".` });
     }
 
     if (action === 'IMPORT_PESERTA_EXCEL') {
@@ -971,6 +857,9 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
 
     if (action === 'DELETE_KELAS') {
       const { id } = body;
+      if (!id || typeof id !== 'string') {
+        return NextResponse.json({ success: false, message: 'ID Group/Kelas wajib disertakan.' }, { status: 400 });
+      }
       await prisma.user.updateMany({ where: { kelasId: id }, data: { kelasId: null } });
       await prisma.ujianKelas.deleteMany({ where: { kelasId: id } });
       await prisma.kelas.delete({ where: { id } });
@@ -1431,10 +1320,18 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
     // --- 4. CRUD GURU ---
     if (action === 'CREATE_GURU') {
       const { username, password, name, nip, mataPelajaranId } = body;
+      const cleanUsername = (username || '').trim();
+      if (!cleanUsername || !name?.trim()) {
+        return NextResponse.json({ success: false, message: 'Username dan Nama Guru wajib diisi.' }, { status: 400 });
+      }
+      const existingGuru = await prisma.user.findUnique({ where: { username: cleanUsername } });
+      if (existingGuru) {
+        return NextResponse.json({ success: false, message: `Username "${cleanUsername}" sudah digunakan.` }, { status: 400 });
+      }
       const hashedPassword = await bcrypt.hash(password || '123456', 10);
       const newGuru = await prisma.user.create({
         data: {
-          username: username.trim(),
+          username: cleanUsername,
           password: hashedPassword,
           name: name.trim(),
           role: 'GURU',
@@ -1569,7 +1466,7 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
               ujianId: newUjian.id,
               siswaId: s.id,
               status: 'BELUM_MULAI',
-              sisaDetik: Number(durasiMenit || 90) * 60,
+              sisaDetik: durasiNum * 60,
             })),
             skipDuplicates: true,
           });
@@ -1673,7 +1570,7 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
           waktuMulai: waktuMulai ? finalWaktuMulai ?? undefined : undefined,
           waktuSelesai: waktuSelesai ? finalWaktuSelesai ?? undefined : undefined,
           lockBrowser: lockBrowser !== undefined ? lockBrowser : undefined,
-          modePenilaian: modePenilaian !== undefined ? (modePenilaian === 'POIN_SOAL' ? 'POIN_SOAL' : 'SKALA_100') : undefined,
+          modePenilaian: modePenilaian !== undefined ? (modePenilaian === 'SKALA_100' ? 'SKALA_100' : 'POIN_SOAL') : undefined,
           acakSoal: acakSoal !== undefined ? acakSoal : undefined,
           acakOpsi: acakOpsi !== undefined ? acakOpsi : undefined,
           tampilkanHasil: tampilkanHasil !== undefined ? tampilkanHasil : undefined,
@@ -1744,6 +1641,9 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
 
     if (action === 'DELETE_UJIAN') {
       const { ujianId } = body;
+      if (!ujianId || typeof ujianId !== 'string') {
+        return NextResponse.json({ success: false, message: 'ID Ujian wajib disertakan.' }, { status: 400 });
+      }
       const peserta = await prisma.pesertaUjian.findMany({ where: { ujianId }, select: { id: true } });
       const pesertaIds = peserta.map((p) => p.id);
 
@@ -1767,6 +1667,9 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
 
     if (action === 'ARCHIVE_UJIAN') {
       const { ujianId, status = 'NONAKTIF' } = body;
+      if (!ujianId || typeof ujianId !== 'string') {
+        return NextResponse.json({ success: false, message: 'ID Ujian wajib disertakan.' }, { status: 400 });
+      }
       const updated = await prisma.ujian.update({
         where: { id: ujianId },
         data: { status: status as any },
@@ -1781,6 +1684,9 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
 
     if (action === 'UNARCHIVE_UJIAN') {
       const { ujianId } = body;
+      if (!ujianId || typeof ujianId !== 'string') {
+        return NextResponse.json({ success: false, message: 'ID Ujian wajib disertakan.' }, { status: 400 });
+      }
       const updated = await prisma.ujian.update({
         where: { id: ujianId },
         data: { status: 'DIJADWALKAN' },
@@ -1833,6 +1739,9 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
     if (action === 'RESET_PASSWORD') {
       const { userId, id, newPassword } = body;
       const targetId = userId || id;
+      if (!targetId || typeof targetId !== 'string') {
+        return NextResponse.json({ success: false, message: 'ID pengguna wajib disertakan.' }, { status: 400 });
+      }
       const pass = (newPassword || '123456').trim();
       const defaultPassword = await bcrypt.hash(pass, 10);
       await prisma.user.update({
@@ -1847,19 +1756,49 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
 
     if (action === 'RESET_PESERTA_UJIAN') {
       const { pesertaUjianId } = body;
-      await prisma.jawabanPeserta.deleteMany({ where: { pesertaUjianId } });
-      await prisma.pesertaUjian.update({
+      if (!pesertaUjianId || typeof pesertaUjianId !== 'string') {
+        return NextResponse.json({ success: false, message: 'ID peserta ujian wajib disertakan.' }, { status: 400 });
+      }
+      const existingPu = await prisma.pesertaUjian.findUnique({
         where: { id: pesertaUjianId },
-        data: {
-          status: 'BELUM_MULAI',
-          waktuMulai: null,
-          waktuSelesai: null,
-          nilaiPG: 0,
-          nilaiEsai: 0,
-          nilaiTotal: 0,
-          isKoreksiSelesai: false,
-        },
+        include: { ujian: { select: { durasiMenit: true } } },
       });
+      if (!existingPu) {
+        return NextResponse.json({ success: false, message: 'Data peserta ujian tidak ditemukan.' }, { status: 404 });
+      }
+      await prisma.$transaction([
+        prisma.jawabanPeserta.deleteMany({ where: { pesertaUjianId } }),
+        prisma.logAktivitasUjian.deleteMany({
+          where: {
+            pesertaUjianId,
+            aktivitas: {
+              in: [
+                'TAB_SWITCH_ALERT',
+                'APP_SWITCH_ALERT',
+                'WINDOW_BLUR',
+                'FULLSCREEN_EXIT',
+                'SCREEN_SHARE_STOPPED',
+                'KEYBOARD_SHORTCUT_VIOLATION',
+                'SECURITY_ALERT',
+              ],
+            },
+          },
+        }),
+        prisma.pesertaUjian.update({
+          where: { id: pesertaUjianId },
+          data: {
+            status: 'BELUM_MULAI',
+            waktuMulai: null,
+            waktuSelesai: null,
+            sisaDetik: (existingPu.ujian?.durasiMenit || 90) * 60,
+            urutanSoalIds: null,
+            nilaiPG: 0,
+            nilaiEsai: 0,
+            nilaiTotal: 0,
+            isKoreksiSelesai: false,
+          },
+        }),
+      ]);
       return NextResponse.json({
         success: true,
         message: 'Status ujian peserta berhasil direset ke awal (Belum Mulai).',
@@ -1914,12 +1853,13 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
     }
 
     if (action === 'UPDATE_USER') {
-      const { userId, username, password, name, role, nip, ruangUjian, sesiUjian, jenisKelamin } = body;
-      if (!userId) {
+      const { userId, id, username, password, name, role, nip, ruangUjian, sesiUjian, jenisKelamin } = body;
+      const targetUserId = userId || id;
+      if (!targetUserId) {
         return NextResponse.json({ success: false, message: 'User ID wajib disertakan' }, { status: 400 });
       }
 
-      const targetUser = await prisma.user.findUnique({ where: { id: userId } });
+      const targetUser = await prisma.user.findUnique({ where: { id: targetUserId } });
       if (!targetUser) {
         return NextResponse.json({ success: false, message: 'Pengguna tidak ditemukan' }, { status: 404 });
       }
@@ -1936,12 +1876,20 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
         return NextResponse.json({ success: false, message: 'Hanya Super Admin yang berhak mengubah hak akses Admin/Super Admin' }, { status: 403 });
       }
 
+      const nextUsername = username?.trim() || targetUser.username;
+      if (nextUsername !== targetUser.username) {
+        const dup = await prisma.user.findFirst({ where: { username: nextUsername, NOT: { id: targetUserId } } });
+        if (dup) {
+          return NextResponse.json({ success: false, message: `Username '${nextUsername}' sudah digunakan!` }, { status: 400 });
+        }
+      }
+
       const updateData: any = {
-        username: username?.trim() || targetUser.username,
+        username: nextUsername,
         name: name?.trim() || targetUser.name,
         role: role || targetUser.role,
-        nip: nip?.trim() || null,
-        ruangUjian: ruangUjian?.trim() || null,
+        nip: nip !== undefined ? (nip?.trim() || null) : targetUser.nip,
+        ruangUjian: ruangUjian !== undefined ? (ruangUjian?.trim() || null) : targetUser.ruangUjian,
         sesiUjian: sesiUjian ? Number(sesiUjian) : targetUser.sesiUjian,
         jenisKelamin: jenisKelamin || targetUser.jenisKelamin,
       };
@@ -1951,7 +1899,7 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
       }
 
       const updated = await prisma.user.update({
-        where: { id: userId },
+        where: { id: targetUserId },
         data: updateData,
       });
 
@@ -1963,16 +1911,17 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
     }
 
     if (action === 'DELETE_USER') {
-      const { userId } = body;
-      if (!userId) {
+      const { userId, id } = body;
+      const targetUserId = userId || id;
+      if (!targetUserId) {
         return NextResponse.json({ success: false, message: 'User ID wajib disertakan' }, { status: 400 });
       }
 
-      if (userId === user.userId) {
+      if (targetUserId === user.userId) {
         return NextResponse.json({ success: false, message: 'Anda tidak dapat menghapus akun Anda sendiri yang sedang digunakan!' }, { status: 400 });
       }
 
-      const targetUser = await prisma.user.findUnique({ where: { id: userId } });
+      const targetUser = await prisma.user.findUnique({ where: { id: targetUserId } });
       if (!targetUser) {
         return NextResponse.json({ success: false, message: 'Pengguna tidak ditemukan' }, { status: 404 });
       }
@@ -1981,12 +1930,12 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
         return NextResponse.json({ success: false, message: 'Hanya Super Admin yang berhak menghapus akun Super Admin' }, { status: 403 });
       }
 
-      await prisma.jawabanPeserta.deleteMany({ where: { pesertaUjian: { siswaId: userId } } });
-      await prisma.pesertaUjian.deleteMany({ where: { siswaId: userId } });
-      await prisma.guruKelas.deleteMany({ where: { guruId: userId } });
-      await prisma.guruMataPelajaran.deleteMany({ where: { guruId: userId } });
-      await prisma.logAktivitasUjian.deleteMany({ where: { userId } });
-      await prisma.user.delete({ where: { id: userId } });
+      await prisma.jawabanPeserta.deleteMany({ where: { pesertaUjian: { siswaId: targetUserId } } });
+      await prisma.pesertaUjian.deleteMany({ where: { siswaId: targetUserId } });
+      await prisma.guruKelas.deleteMany({ where: { guruId: targetUserId } });
+      await prisma.guruMataPelajaran.deleteMany({ where: { guruId: targetUserId } });
+      await prisma.logAktivitasUjian.deleteMany({ where: { userId: targetUserId } });
+      await prisma.user.delete({ where: { id: targetUserId } });
 
       return NextResponse.json({
         success: true,

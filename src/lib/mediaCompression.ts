@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import fs from 'fs';
 import path from 'path';
 
-export const MAX_MEDIA_FILE_SIZE = 200 * 1024 * 1024; // 200 MB maksimal
+export const MAX_MEDIA_FILE_SIZE = 300 * 1024 * 1024; // 300 MB maksimal
 
 export interface MediaCompressionResult {
   buffer: Buffer;

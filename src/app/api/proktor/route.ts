@@ -237,36 +237,52 @@ export async function GET(request: NextRequest) {
         orderBy: { siswa: { name: 'asc' } },
       });
 
-      // Hitung jumlah jawaban terisi per peserta menggunakan SQL GROUP BY ringan (bukan tarik 39.500 baris teks jawaban ke memori!)
+      // Hitung jumlah jawaban terisi & total pelanggaran per peserta menggunakan SQL GROUP BY ringan
       const pesertaIds = peserta.map((p) => p.id);
       const answerCountMap = new Map<string, number>();
+      const violationCountMap = new Map<string, number>();
+      const VIOLATION_ACTIVITIES = [
+        'TAB_SWITCH_ALERT',
+        'APP_SWITCH_ALERT',
+        'WINDOW_BLUR',
+        'FULLSCREEN_EXIT',
+        'SCREEN_SHARE_STOPPED',
+        'KEYBOARD_SHORTCUT_VIOLATION',
+        'SECURITY_ALERT',
+      ];
       if (pesertaIds.length > 0) {
-        const groupedCounts = await prisma.jawabanPeserta.groupBy({
-          by: ['pesertaUjianId'],
-          where: {
-            pesertaUjianId: { in: pesertaIds },
-            jawabanDipilih: { notIn: ['', '[]', '{}'] },
-            NOT: { jawabanDipilih: null },
-          },
-          _count: { _all: true },
-        });
+        const [groupedCounts, groupedViolations] = await Promise.all([
+          prisma.jawabanPeserta.groupBy({
+            by: ['pesertaUjianId'],
+            where: {
+              pesertaUjianId: { in: pesertaIds },
+              jawabanDipilih: { notIn: ['', '[]', '{}'] },
+              NOT: { jawabanDipilih: null },
+            },
+            _count: { _all: true },
+          }),
+          prisma.logAktivitasUjian.groupBy({
+            by: ['pesertaUjianId'],
+            where: {
+              pesertaUjianId: { in: pesertaIds },
+              aktivitas: { in: VIOLATION_ACTIVITIES },
+            },
+            _count: { _all: true },
+          }),
+        ]);
         groupedCounts.forEach((g) => {
           answerCountMap.set(g.pesertaUjianId, g._count._all);
+        });
+        groupedViolations.forEach((v) => {
+          if (v.pesertaUjianId) {
+            violationCountMap.set(v.pesertaUjianId, v._count._all);
+          }
         });
       }
 
       pesertaList = peserta.map((p) => {
-        const violationLogs = p.logs.filter((l) =>
-          [
-            'TAB_SWITCH_ALERT',
-            'APP_SWITCH_ALERT',
-            'WINDOW_BLUR',
-            'FULLSCREEN_EXIT',
-            'SCREEN_SHARE_STOPPED',
-            'KEYBOARD_SHORTCUT_VIOLATION',
-            'SECURITY_ALERT',
-          ].includes(l.aktivitas)
-        );
+        const violationLogs = p.logs.filter((l) => VIOLATION_ACTIVITIES.includes(l.aktivitas));
+        const totalViolationCount = Math.max(violationLogs.length, violationCountMap.get(p.id) || 0);
 
         const validAnswerCount = answerCountMap.get(p.id) || 0;
 
@@ -307,8 +323,8 @@ export async function GET(request: NextRequest) {
           ipAddress: p.ipAddress || '-',
           logsTerakhir: p.logs,
           violationLogs,
-          jumlahPelanggaran: violationLogs.length,
-          hasViolations: violationLogs.length > 0,
+          jumlahPelanggaran: totalViolationCount,
+          hasViolations: totalViolationCount > 0,
           latestViolationActivity: violationLogs[0]?.aktivitas || null,
           latestViolationDetail: violationLogs[0]?.detail || null,
         };
@@ -490,6 +506,16 @@ export async function POST(request: NextRequest) {
       if (!pesertaUjianId) {
         return NextResponse.json({ success: false, message: 'pesertaUjianId diperlukan' }, { status: 400 });
       }
+      const existingPu = await prisma.pesertaUjian.findUnique({
+        where: { id: pesertaUjianId },
+        include: { siswa: true },
+      });
+      if (!existingPu) {
+        return NextResponse.json({ success: false, message: 'Data peserta ujian tidak ditemukan' }, { status: 404 });
+      }
+      if (existingPu.status === 'SELESAI') {
+        return NextResponse.json({ success: false, message: `Ujian "${existingPu.siswa.name}" sudah selesai.` }, { status: 400 });
+      }
       const pu = await prisma.pesertaUjian.update({
         where: { id: pesertaUjianId },
         data: { status: 'TERKUNCI' },
@@ -510,6 +536,16 @@ export async function POST(request: NextRequest) {
       const { pesertaUjianId } = body;
       if (!pesertaUjianId) {
         return NextResponse.json({ success: false, message: 'pesertaUjianId diperlukan' }, { status: 400 });
+      }
+      const existingPu = await prisma.pesertaUjian.findUnique({
+        where: { id: pesertaUjianId },
+        include: { siswa: true },
+      });
+      if (!existingPu) {
+        return NextResponse.json({ success: false, message: 'Data peserta ujian tidak ditemukan' }, { status: 404 });
+      }
+      if (existingPu.status === 'SELESAI') {
+        return NextResponse.json({ success: false, message: `Ujian "${existingPu.siswa.name}" sudah selesai.` }, { status: 400 });
       }
 
       // PENTING: Ketika Proktor membuka kunci ujian (UNLOCK_EXAM), bersihkan juga log pelanggaran lama yang membuat
@@ -757,33 +793,44 @@ export async function POST(request: NextRequest) {
 
     if (action === 'ADD_TIME' || action === 'ADD_EXTRA_TIME') {
       const { pesertaUjianId, extraMinutes } = body;
-      const extraSeconds = (Number(extraMinutes) || 15) * 60;
+      if (!pesertaUjianId) {
+        return NextResponse.json({ success: false, message: 'pesertaUjianId diperlukan' }, { status: 400 });
+      }
+      const parsedExtraMinutes = Number(extraMinutes);
+      if (!Number.isFinite(parsedExtraMinutes) || parsedExtraMinutes <= 0) {
+        return NextResponse.json({ success: false, message: 'Tambahan waktu harus lebih dari 0 menit.' }, { status: 400 });
+      }
+      const extraSeconds = Math.round(parsedExtraMinutes * 60);
       const current = await prisma.pesertaUjian.findUnique({
         where: { id: pesertaUjianId },
         include: { ujian: true, siswa: { select: { name: true } } },
       });
-      if (current) {
-        const now = await getCalibratedServerNow();
-        const baseRemaining = computeAccurateExamRemainingSeconds({
-          now,
-          durasiMenit: current.ujian.durasiMenit,
-          jadwalSelesai: current.ujian.waktuSelesai,
-          pesertaWaktuMulai: current.waktuMulai,
-          pesertaSisaDetikTersimpan: current.sisaDetik,
-          pesertaUpdatedAt: current.updatedAt,
-          pesertaStatus: current.status,
-        });
-        await prisma.pesertaUjian.update({
-          where: { id: pesertaUjianId },
-          data: { sisaDetik: baseRemaining + extraSeconds },
-        });
-        await recordAdminAuditLog({
-          user,
-          action: 'ADD_EXTRA_TIME',
-          extraDetail: `menambahkan waktu ujian +${extraMinutes} menit untuk peserta "${current.siswa?.name || '-'}".`,
-        });
+      if (!current) {
+        return NextResponse.json({ success: false, message: 'Data peserta ujian tidak ditemukan' }, { status: 404 });
       }
-      return NextResponse.json({ success: true, message: `Berhasil menambahkan waktu ${extraMinutes} menit.` });
+      if (current.status === 'SELESAI') {
+        return NextResponse.json({ success: false, message: 'Ujian peserta ini sudah selesai.' }, { status: 400 });
+      }
+      const now = await getCalibratedServerNow();
+      const baseRemaining = computeAccurateExamRemainingSeconds({
+        now,
+        durasiMenit: current.ujian.durasiMenit,
+        jadwalSelesai: current.ujian.waktuSelesai,
+        pesertaWaktuMulai: current.waktuMulai,
+        pesertaSisaDetikTersimpan: current.sisaDetik,
+        pesertaUpdatedAt: current.updatedAt,
+        pesertaStatus: current.status,
+      });
+      await prisma.pesertaUjian.update({
+        where: { id: pesertaUjianId },
+        data: { sisaDetik: baseRemaining + extraSeconds },
+      });
+      await recordAdminAuditLog({
+        user,
+        action: 'ADD_EXTRA_TIME',
+        extraDetail: `menambahkan waktu ujian +${parsedExtraMinutes} menit untuk peserta "${current.siswa?.name || '-'}".`,
+      });
+      return NextResponse.json({ success: true, message: `Berhasil menambahkan waktu ${parsedExtraMinutes} menit.` });
     }
 
     return NextResponse.json({ success: false, message: 'Action tidak dikenal' }, { status: 400 });

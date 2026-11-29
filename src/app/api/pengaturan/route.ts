@@ -24,10 +24,15 @@ function saveBase64ToFile(dataUrl: string | undefined | null, filePrefix: string
 
     const mimeMatch = meta.match(/data:image\/([a-zA-Z0-9+.-]+);base64/i);
     let ext = 'webp';
+    const ALLOWED_IMG_EXTS = new Set(['png', 'jpg', 'webp', 'gif', 'svg', 'ico']);
     if (mimeMatch && mimeMatch[1]) {
-      ext = mimeMatch[1].toLowerCase();
-      if (ext === 'jpeg') ext = 'jpg';
-      else if (ext === 'svg+xml') ext = 'svg';
+      let candidate = mimeMatch[1].toLowerCase();
+      if (candidate === 'jpeg') candidate = 'jpg';
+      else if (candidate === 'svg+xml') candidate = 'svg';
+      else if (candidate === 'x-icon') candidate = 'ico';
+      if (ALLOWED_IMG_EXTS.has(candidate)) {
+        ext = candidate;
+      }
     }
 
     const buffer = Buffer.from(base64Data, 'base64');

@@ -298,7 +298,7 @@ export async function POST(
         where: { id: pesertaUjian.id },
         data: {
           status: StatusPeserta.SELESAI,
-          waktuSelesai: new Date(),
+          waktuSelesai: nowServer,
           sisaDetik: 0,
           nilaiPG: finalNilaiPG,
           nilaiEsai: finalNilaiEsai,

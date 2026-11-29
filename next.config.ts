@@ -25,9 +25,9 @@ const nextConfig: NextConfig = {
     '*.trycloudflare.com',
   ],
   experimental: {
-    proxyClientMaxBodySize: '200mb',
+    proxyClientMaxBodySize: '300mb',
     serverActions: {
-      bodySizeLimit: '200mb',
+      bodySizeLimit: '300mb',
       allowedOrigins: [
         '*',
         '*.razagopo.my.id',

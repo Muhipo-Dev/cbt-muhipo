@@ -798,7 +798,9 @@ export function matchMenjodohkan(
         });
       } else if (typeof parsed === 'object' && parsed !== null) {
         Object.entries(parsed).forEach(([k, v]) => {
-          userAnswers[normalizeAnswerText(k)] = normalizeAnswerText(String(v));
+          if (k && v !== null && v !== undefined && String(v).trim() !== '') {
+            userAnswers[normalizeAnswerText(k)] = normalizeAnswerText(String(v));
+          }
         });
       }
     }
@@ -959,17 +961,7 @@ export function evaluateExamSubmissionItems(params: {
         skor: res.skor,
       });
     } else if (tipe === 'ISIAN') {
-      if (isPoinSoalMode) {
-        updates.push({
-          soalId: soal.id,
-          jawabanId: existingJ?.id,
-          jawabanDipilih: chosenText,
-          tipeSoal: tipe,
-          isBenar: false,
-          skor: 0,
-          catatanKoreksi: 'Mode Poin Soal: Isian dinilai 0.',
-        });
-      } else if (preserveManualEssayScores && existingJ && typeof existingJ.skor === 'number') {
+      if (preserveManualEssayScores && existingJ && typeof existingJ.skor === 'number') {
         const manualSkor = Math.max(0, Math.min(bobot, Number(existingJ.skor)));
         rawEarnedTulisan += manualSkor;
         updates.push({
@@ -980,6 +972,16 @@ export function evaluateExamSubmissionItems(params: {
           isBenar: manualSkor > 0,
           skor: manualSkor,
           catatanKoreksi: existingJ.catatanKoreksi,
+        });
+      } else if (isPoinSoalMode) {
+        updates.push({
+          soalId: soal.id,
+          jawabanId: existingJ?.id,
+          jawabanDipilih: chosenText,
+          tipeSoal: tipe,
+          isBenar: false,
+          skor: 0,
+          catatanKoreksi: 'Mode Poin Soal: Isian dinilai 0.',
         });
       } else {
         const isExact = matchIsianSingkat(chosenText, soal.kunciJawabanTeks || '');
@@ -1001,17 +1003,6 @@ export function evaluateExamSubmissionItems(params: {
         });
       }
     } else if (tipe === 'ESAI') {
-      if (isPoinSoalMode) {
-        updates.push({
-          soalId: soal.id,
-          jawabanId: existingJ?.id,
-          jawabanDipilih: chosenText,
-          tipeSoal: tipe,
-          isBenar: false,
-          skor: 0,
-          catatanKoreksi: 'Mode Poin Soal: Esai dinilai 0.',
-        });
-      } else {
       const hasKey = Boolean(stripHtmlAndDecodeEntities(soal.kunciJawabanTeks || ''));
       if (preserveManualEssayScores && existingJ && typeof existingJ.skor === 'number') {
         const manualSkor = Math.max(0, Math.min(bobot, Number(existingJ.skor)));
@@ -1024,6 +1015,16 @@ export function evaluateExamSubmissionItems(params: {
           isBenar: manualSkor > 0,
           skor: manualSkor,
           catatanKoreksi: existingJ.catatanKoreksi,
+        });
+      } else if (isPoinSoalMode) {
+        updates.push({
+          soalId: soal.id,
+          jawabanId: existingJ?.id,
+          jawabanDipilih: chosenText,
+          tipeSoal: tipe,
+          isBenar: false,
+          skor: 0,
+          catatanKoreksi: 'Mode Poin Soal: Esai dinilai 0.',
         });
       } else if (hasKey) {
         const esaiEval = evaluateEsaiOtomatis(chosenText, soal.kunciJawabanTeks || '', bobot);
@@ -1049,7 +1050,6 @@ export function evaluateExamSubmissionItems(params: {
           skor: 0,
           catatanKoreksi: 'Menunggu koreksi guru (kunci/rubrik esai belum diisi).',
         });
-      }
       }
     }
   }

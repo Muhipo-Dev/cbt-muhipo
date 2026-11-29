@@ -128,16 +128,25 @@ export async function GET(request: NextRequest) {
 
       const allSoal = u.mataPelajaran?.soalList || [];
       const totalSoalBank = u.mataPelajaran?._count?.soalList ?? allSoal.length;
+      let assignedSoal = allSoal;
       let totalSoal = totalSoalBank;
       if (p?.urutanSoalIds) {
         try {
           const parsed = JSON.parse(p.urutanSoalIds);
-          if (Array.isArray(parsed) && parsed.length > 0) totalSoal = parsed.length;
-        } catch (e) {}
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const parsedSet = new Set(parsed);
+            const matched = allSoal.filter((s) => parsedSet.has(s.id));
+            if (matched.length > 0) assignedSoal = matched;
+            totalSoal = parsed.length;
+          }
+        } catch {}
       } else if ((u as any).maxSoal && (u as any).maxSoal > 0) {
         totalSoal = Math.min(totalSoalBank, (u as any).maxSoal);
       }
-      const soalEsaiCount = allSoal.filter((s) => s.tipeSoal === 'ESAI' || s.tipeSoal === 'ISIAN').length;
+      const soalEsaiCount =
+        assignedSoal.length === totalSoal
+          ? assignedSoal.filter((s) => s.tipeSoal === 'ESAI' || s.tipeSoal === 'ISIAN').length
+          : Math.min(totalSoal, allSoal.filter((s) => s.tipeSoal === 'ESAI' || s.tipeSoal === 'ISIAN').length);
       const soalPgObjektifCount = Math.max(0, totalSoal - soalEsaiCount);
       const isHanyaPG = totalSoal > 0 && soalEsaiCount === 0;
 

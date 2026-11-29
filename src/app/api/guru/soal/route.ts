@@ -10,6 +10,36 @@ import {
   parseAIQuestionsFromTextOrJson,
 } from '@/lib/ai-automation';
 
+function invalidateExamScheduleCaches(ujianId?: string) {
+  const g = globalThis as unknown as {
+    __cbtActiveUjianCatalogCache?: unknown;
+    __cbtMulaiUjianCache?: Map<string, unknown>;
+    __cbtSelesaiUjianCache?: Map<string, unknown>;
+    __cbtProktorCache?: Map<string, unknown>;
+  };
+  g.__cbtActiveUjianCatalogCache = undefined;
+  if (ujianId) {
+    g.__cbtMulaiUjianCache?.delete(ujianId);
+    g.__cbtSelesaiUjianCache?.delete(ujianId);
+  } else {
+    g.__cbtMulaiUjianCache?.clear();
+    g.__cbtSelesaiUjianCache?.clear();
+  }
+  g.__cbtProktorCache?.clear();
+}
+
+async function canAccessMapel(user: { userId: string; role: string }, mataPelajaranId: string): Promise<boolean> {
+  if (user.role !== 'GURU') return true;
+  const found = await prisma.mataPelajaran.findFirst({
+    where: {
+      id: mataPelajaranId,
+      OR: [{ pembuatId: user.userId }, { gurus: { some: { guruId: user.userId } } }],
+    },
+    select: { id: true },
+  });
+  return Boolean(found);
+}
+
 // Helper untuk kalkulasi otomatis poin butir soal secara seimbang dan proporsional dalam sebuah Topik / Mata Pelajaran
 async function recalculateTopikPoints(mataPelajaranId: string) {
   try {
@@ -98,8 +128,15 @@ export async function GET(request: NextRequest) {
     const mataPelajaranId = searchParams.get('mataPelajaranId') || searchParams.get('topikId') || searchParams.get('bankSoalId');
 
     if (mataPelajaranId) {
+      const mapelWhereById: any = { id: mataPelajaranId, status: { not: 'TERHAPUS' } };
+      if (user.role === 'GURU') {
+        mapelWhereById.OR = [
+          { pembuatId: user.userId },
+          { gurus: { some: { guruId: user.userId } } },
+        ];
+      }
       const mapel = await prisma.mataPelajaran.findFirst({
-        where: { id: mataPelajaranId },
+        where: mapelWhereById,
         include: {
           gurus: {
             include: {
@@ -304,6 +341,7 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
       });
 
       await recalculateTopikPoints(targetId);
+      invalidateExamScheduleCaches();
 
       return NextResponse.json({ success: true, data: mapel, message: 'Topik / Mata Pelajaran berhasil diperbarui' });
     }
@@ -501,6 +539,10 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
         );
       }
 
+      if (!(await canAccessMapel(user, targetMapelId))) {
+        return NextResponse.json({ success: false, message: 'Akses ditolak. Anda bukan guru pengampu topik ini.' }, { status: 403 });
+      }
+
       if (durasiMenit && Number(durasiMenit) > 0) {
         await prisma.mataPelajaran.update({
           where: { id: targetMapelId },
@@ -575,6 +617,7 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
       }
 
       await recalculateTopikPoints(targetMapelId);
+      invalidateExamScheduleCaches();
 
       return NextResponse.json({
         success: true,
@@ -606,6 +649,10 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
 
       if (!targetMapelId || !kelasIds || !Array.isArray(kelasIds) || kelasIds.length === 0) {
         return NextResponse.json({ success: false, message: 'Pilih Topik dan minimal 1 group / kelas target tujuan' }, { status: 400 });
+      }
+
+      if (!(await canAccessMapel(user, targetMapelId))) {
+        return NextResponse.json({ success: false, message: 'Akses ditolak. Anda bukan guru pengampu topik ini.' }, { status: 403 });
       }
 
       const mapel = await prisma.mataPelajaran.findUnique({ where: { id: targetMapelId } });
@@ -762,6 +809,9 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
         }
 
         const effectiveMapelId = targetMapelId || existingSoal.mataPelajaranId;
+        if (!(await canAccessMapel(user, existingSoal.mataPelajaranId))) {
+          return NextResponse.json({ success: false, message: 'Akses ditolak. Anda bukan guru pengampu topik ini.' }, { status: 403 });
+        }
 
         // Validasi dan sinkronisasi opsiJawaban
         const isChoiceType = ['PG', 'PG_KOMPLEKS', 'BENAR_SALAH', 'BENAR_SALAH_KOMPLEKS'].includes(tipeSoal);
@@ -853,6 +903,7 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
         if (effectiveMapelId) {
           await recalculateTopikPoints(effectiveMapelId);
         }
+        invalidateExamScheduleCaches();
 
         const refreshedSoal = await prisma.soal.findUnique({
           where: { id: soalId },
@@ -871,6 +922,9 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
       } else {
         if (!targetMapelId) {
           return NextResponse.json({ success: false, message: 'Pilih Topik / Mata Pelajaran terlebih dahulu' }, { status: 400 });
+        }
+        if (!(await canAccessMapel(user, targetMapelId))) {
+          return NextResponse.json({ success: false, message: 'Akses ditolak. Anda bukan guru pengampu topik ini.' }, { status: 403 });
         }
 
         const isChoiceType = ['PG', 'PG_KOMPLEKS', 'BENAR_SALAH', 'BENAR_SALAH_KOMPLEKS'].includes(tipeSoal);
@@ -946,6 +1000,7 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
         });
 
         await recalculateTopikPoints(targetMapelId);
+        invalidateExamScheduleCaches();
 
         return NextResponse.json({ success: true, data: newSoal, message: 'Butir soal baru berhasil disimpan' });
       }
@@ -954,11 +1009,17 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
     // 3. Delete Soal
     if (action === 'DELETE_SOAL') {
       const { soalId, mataPelajaranId, topikId, bankSoalId } = body;
-      
-      let targetMapelId = mataPelajaranId || topikId || bankSoalId;
-      if (!targetMapelId && soalId) {
-        const foundSoal = await prisma.soal.findUnique({ where: { id: soalId }, select: { mataPelajaranId: true } });
-        targetMapelId = foundSoal?.mataPelajaranId;
+      if (!soalId || typeof soalId !== 'string') {
+        return NextResponse.json({ success: false, message: 'ID soal (soalId) wajib disertakan' }, { status: 400 });
+      }
+
+      const foundSoal = await prisma.soal.findUnique({ where: { id: soalId }, select: { id: true, mataPelajaranId: true } });
+      if (!foundSoal) {
+        return NextResponse.json({ success: false, message: 'Butir soal tidak ditemukan' }, { status: 404 });
+      }
+      const targetMapelId = mataPelajaranId || topikId || bankSoalId || foundSoal.mataPelajaranId;
+      if (!(await canAccessMapel(user, foundSoal.mataPelajaranId))) {
+        return NextResponse.json({ success: false, message: 'Akses ditolak. Anda bukan guru pengampu topik ini.' }, { status: 403 });
       }
 
       await prisma.jawabanPeserta.deleteMany({ where: { soalId } });
@@ -982,6 +1043,7 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
 
         await recalculateTopikPoints(targetMapelId);
       }
+      invalidateExamScheduleCaches();
 
       return NextResponse.json({ success: true, message: 'Butir soal berhasil dihapus' });
     }
@@ -989,10 +1051,14 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
     // 4. Arsipkan Jadwal Ujian
     if (action === 'ARCHIVE_UJIAN') {
       const { ujianId, status = 'NONAKTIF' } = body;
+      if (!ujianId) {
+        return NextResponse.json({ success: false, message: 'ujianId wajib disertakan' }, { status: 400 });
+      }
       const updated = await prisma.ujian.update({
         where: { id: ujianId },
         data: { status: status as any },
       });
+      invalidateExamScheduleCaches(ujianId);
       return NextResponse.json({
         success: true,
         message: 'Jadwal ujian berhasil diarsipkan',
@@ -1003,10 +1069,14 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
     // 5. Pulihkan / Aktifkan Kembali Jadwal Ujian
     if (action === 'UNARCHIVE_UJIAN') {
       const { ujianId } = body;
+      if (!ujianId) {
+        return NextResponse.json({ success: false, message: 'ujianId wajib disertakan' }, { status: 400 });
+      }
       const updated = await prisma.ujian.update({
         where: { id: ujianId },
         data: { status: 'DIJADWALKAN' },
       });
+      invalidateExamScheduleCaches(ujianId);
       return NextResponse.json({
         success: true,
         message: 'Jadwal ujian berhasil diaktifkan kembali dari arsip.',

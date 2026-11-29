@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { evaluateExamSubmissionItems } from '@/lib/cbt-scoring';
+import { getCalibratedServerNow } from '@/lib/exam-time';
 
 export async function POST(request: NextRequest) {
   try {
@@ -75,7 +76,7 @@ export async function POST(request: NextRequest) {
         let nilaiTotal = 0;
         let isKoreksiSelesai = false;
 
-        if (peserta && peserta.status !== 'SELESAI') {
+        if (peserta && peserta.status !== 'SELESAI' && peserta.status !== 'TERKUNCI') {
           let soalIds: string[] = [];
           try {
             if (peserta.urutanSoalIds) {
@@ -117,12 +118,13 @@ export async function POST(request: NextRequest) {
               })
             );
 
+          const nowServer = await getCalibratedServerNow();
           lockOps.push(
             prisma.pesertaUjian.update({
               where: { id: pesertaUjianId },
               data: {
                 status: 'TERKUNCI',
-                waktuSelesai: new Date(),
+                waktuSelesai: nowServer,
                 nilaiPG,
                 nilaiEsai,
                 nilaiTotal,

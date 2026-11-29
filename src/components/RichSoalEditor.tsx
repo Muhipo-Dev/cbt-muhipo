@@ -296,7 +296,7 @@ export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorP
       } else {
         setUploadError(
           data?.message ||
-            'Gagal mengunggah gambar. Pastikan Anda login sebagai Admin/Guru, ukuran file maksimal 200 MB, dan format gambar didukung (JPG/PNG/WEBP/GIF).'
+            'Gagal mengunggah gambar. Pastikan Anda login sebagai Admin/Guru, ukuran file maksimal 300 MB, dan format gambar didukung (JPG/PNG/WEBP/GIF).'
         )
       }
     } catch {

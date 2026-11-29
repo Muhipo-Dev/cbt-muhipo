@@ -44,7 +44,12 @@ export async function GET(
       return new NextResponse('Bad Request', { status: 400 });
     }
 
-    const safePathSegments = pathSegments.map((segment) => path.basename(segment));
+    const safePathSegments = pathSegments
+      .map((segment) => path.basename(segment))
+      .filter((segment) => segment && segment !== '.' && segment !== '..');
+    if (safePathSegments.length === 0 || safePathSegments.length !== pathSegments.length) {
+      return new NextResponse('Bad Request', { status: 400 });
+    }
     const fileName = safePathSegments[safePathSegments.length - 1] || '';
 
     // Aset branding sekolah (logo/wallpaper di halaman login) boleh diakses publik;
@@ -67,7 +72,11 @@ export async function GET(
       }
     }
 
-    const filePath = path.join(process.cwd(), 'public', 'uploads', ...safePathSegments);
+    const uploadsRoot = path.resolve(process.cwd(), 'public', 'uploads');
+    const filePath = path.resolve(uploadsRoot, ...safePathSegments);
+    if (!filePath.startsWith(uploadsRoot + path.sep)) {
+      return new NextResponse('Forbidden', { status: 403 });
+    }
 
     let fileBuffer: Buffer;
     try {
