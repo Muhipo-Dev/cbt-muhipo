@@ -52,6 +52,19 @@ function sanitizeFilePart(raw: string): string {
     .replace(/^_|_$/g, '')
 }
 
+/**
+ * Mencegah Excel Formula Injection (OWASP CSV/Spreadsheet Injection)
+ * pada teks yang berasal dari input user/database.
+ */
+function sanitizeExcelText(raw: unknown): string {
+  const s = String(raw ?? '-').trim()
+  if (!s) return '-'
+  if (s !== '-' && /^[=+\-@\t\r]/.test(s)) {
+    return `'${s}`
+  }
+  return s
+}
+
 export interface ExportRekapParams {
   rows: any[]
   activeUjian: any
@@ -60,19 +73,20 @@ export interface ExportRekapParams {
   filePrefix: string
 }
 
-function sanitizeSheetName(raw: string, usedNames: Set<string>): string {
-  const base = (raw || 'Tes')
+function sanitizeSheetName(raw: string, usedNamesLower: Set<string>): string {
+  const cleaned = (raw || 'Tes')
     .replace(/[\\/*?:[\]]/g, '_')
+    .replace(/^'+|'+$/g, '')
     .trim()
-    .slice(0, 28) || 'Tes'
+  const base = cleaned.slice(0, 28) || 'Tes'
   let candidate = base
   let counter = 2
-  while (usedNames.has(candidate)) {
+  while (usedNamesLower.has(candidate.toLowerCase())) {
     const suffix = `_${counter}`
     candidate = `${base.slice(0, 31 - suffix.length)}${suffix}`
     counter++
   }
-  usedNames.add(candidate)
+  usedNamesLower.add(candidate.toLowerCase())
   return candidate
 }
 
@@ -94,6 +108,7 @@ function appendUjianWorksheet(
 ): void {
   const isPoinSoal =
     String(activeUjian?.modePenilaian || 'POIN_SOAL').toUpperCase() === 'POIN_SOAL'
+  const modeLabel = isPoinSoal ? 'Poin Soal' : 'Skala 100'
   const namaTes = activeUjian?.judul || activeUjian?.kodeUjian || '-'
   const namaTopik = activeUjian?.mataPelajaran?.nama || namaTes || 'Topik'
   const kelasLabel = filterKelas && filterKelas !== 'ALL' ? filterKelas : 'Semua Kelas'
@@ -111,22 +126,24 @@ function appendUjianWorksheet(
     'Tanggal & Jam Masuk',
     'Tanggal & Jam Selesai',
     'Durasi Pengerjaan',
-    'Poin PG / Pilihan',
-    'Poin Isian & Esai',
-    'Poin Total',
+    isPoinSoal ? 'Poin PG / Pilihan' : 'Nilai PG / Pilihan',
+    isPoinSoal ? 'Poin Isian & Esai' : 'Nilai Isian & Esai',
+    isPoinSoal ? 'Poin Total' : 'Nilai Total',
     'Status Ujian',
   ]
 
   worksheet.mergeCells(1, 1, 1, headers.length)
   const titleCell = worksheet.getCell(1, 1)
-  titleCell.value = `HASIL TES: ${namaTopik.toUpperCase()} (${kelasLabel})`
+  titleCell.value = sanitizeExcelText(`HASIL TES: ${namaTopik.toUpperCase()} (${kelasLabel})`)
   titleCell.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF1E293B' } }
   titleCell.alignment = { vertical: 'middle', horizontal: 'left' }
   worksheet.getRow(1).height = 26
 
   worksheet.mergeCells(2, 1, 2, headers.length)
   const subtitleCell = worksheet.getCell(2, 1)
-  subtitleCell.value = `Tes: ${namaTes}   |   Kelas: ${kelasLabel}   |   Waktu Export: ${exportTimestampDisplay}`
+  subtitleCell.value = sanitizeExcelText(
+    `Tes: ${namaTes}   |   Mode: ${modeLabel}   |   Kelas: ${kelasLabel}   |   Waktu Export: ${exportTimestampDisplay}`
+  )
   subtitleCell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF475569' } }
   subtitleCell.alignment = { vertical: 'middle', horizontal: 'left' }
   worksheet.getRow(2).height = 20
@@ -166,16 +183,16 @@ function appendUjianWorksheet(
     const totalPoin = Number(Number(p.nilaiTotal ?? 0).toFixed(2))
     const rowValues = [
       idx + 1,
-      p.siswa?.name || '-',
-      p.siswa?.nomorPeserta || p.siswa?.username || '-',
-      p.siswa?.kelas?.nama || p.kelas || '-',
+      sanitizeExcelText(p.siswa?.name || '-'),
+      sanitizeExcelText(p.siswa?.nomorPeserta || p.siswa?.username || '-'),
+      sanitizeExcelText(p.siswa?.kelas?.nama || p.kelas || '-'),
       formatDateTimeId(p.waktuMulai),
       formatDateTimeId(p.waktuSelesai),
       formatDurationBetween(p.waktuMulai, p.waktuSelesai),
       Number(Number(p.nilaiPG || 0).toFixed(2)),
       Number(Number(p.nilaiEsai || 0).toFixed(2)),
       totalPoin,
-      p.status || '-',
+      sanitizeExcelText(p.status || '-'),
     ]
 
     const row = worksheet.getRow(5 + idx)
@@ -243,7 +260,27 @@ async function downloadWorkbook(workbook: ExcelJS.Workbook, fileName: string): P
 }
 
 /**
- * Ekspor data rekap / hasil tes per tes per topik ke file Excel (.xlsx) dengan tampilan rapi.
+ * Kelompokkan baris peserta berdasarkan nama kelas (urut natural A-Z / X-1..X-10).
+ */
+function groupRowsByKelas(rows: any[]): Array<{ kelasName: string; kelasRows: any[] }> {
+  const map = new Map<string, any[]>()
+  rows.forEach((p: any) => {
+    const kelasName = String(p.siswa?.kelas?.nama || p.kelas || 'Tanpa Kelas').trim() || 'Tanpa Kelas'
+    const list = map.get(kelasName)
+    if (list) {
+      list.push(p)
+    } else {
+      map.set(kelasName, [p])
+    }
+  })
+  return Array.from(map.entries())
+    .sort(([a], [b]) => a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' }))
+    .map(([kelasName, kelasRows]) => ({ kelasName, kelasRows }))
+}
+
+/**
+ * Ekspor data hasil tes per tes, per mata pelajaran/topik, dan per kelas ke file Excel (.xlsx).
+ * Jika filterKelas = 'ALL', setiap kelas otomatis dipisah menjadi sheet tersendiri (bukan digabung semua).
  */
 export async function exportRekapHasilToExcel({
   rows,
@@ -253,7 +290,7 @@ export async function exportRekapHasilToExcel({
 }: ExportRekapParams): Promise<void> {
   const namaTes = activeUjian?.judul || activeUjian?.kodeUjian || '-'
   const namaTopik = activeUjian?.mataPelajaran?.nama || namaTes || 'Topik'
-  const kelasLabel = filterKelas && filterKelas !== 'ALL' ? filterKelas : 'Semua Kelas'
+  const isSpecificKelas = Boolean(filterKelas && filterKelas !== 'ALL')
   const now = new Date()
 
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -265,21 +302,49 @@ export async function exportRekapHasilToExcel({
   workbook.creator = 'CBT MUHIPO'
   workbook.created = now
 
-  appendUjianWorksheet(workbook, {
-    rows,
-    activeUjian,
-    filterKelas,
-    sheetName,
-    now,
-  })
+  const usedNames = new Set<string>()
+
+  if (isSpecificKelas) {
+    const safeSheetName = sanitizeSheetName(filterKelas, usedNames)
+    appendUjianWorksheet(workbook, {
+      rows,
+      activeUjian,
+      filterKelas,
+      sheetName: safeSheetName,
+      now,
+    })
+  } else {
+    const grouped = groupRowsByKelas(rows)
+    if (grouped.length === 0) {
+      const safeSheetName = sanitizeSheetName(sheetName || 'Hasil_Tes', usedNames)
+      appendUjianWorksheet(workbook, {
+        rows: [],
+        activeUjian,
+        filterKelas: 'Semua Kelas',
+        sheetName: safeSheetName,
+        now,
+      })
+    } else {
+      grouped.forEach(({ kelasName, kelasRows }) => {
+        const safeSheetName = sanitizeSheetName(kelasName, usedNames)
+        appendUjianWorksheet(workbook, {
+          rows: kelasRows,
+          activeUjian,
+          filterKelas: kelasName,
+          sheetName: safeSheetName,
+          now,
+        })
+      })
+    }
+  }
 
   const safeTopik = sanitizeFilePart(namaTopik) || 'Topik'
-  const safeKelas = sanitizeFilePart(kelasLabel) || 'Semua_Kelas'
+  const safeKelas = isSpecificKelas ? sanitizeFilePart(filterKelas) || 'Kelas' : 'Per_Kelas'
   await downloadWorkbook(workbook, `${safeTopik}_${safeKelas}_${exportFileTimestamp}.xlsx`)
 }
 
 /**
- * Ekspor banyak tes sekaligus ke dalam satu file Excel (.xlsx) dengan 1 sheet per tes.
+ * Ekspor banyak tes sekaligus ke dalam satu file Excel (.xlsx) dengan 1 sheet per kombinasi Tes/Mapel + Kelas.
  */
 export async function exportMultipleRekapHasilToExcel(
   items: Array<{ rows: any[]; activeUjian: any }>,
@@ -295,23 +360,49 @@ export async function exportMultipleRekapHasilToExcel(
   workbook.creator = 'CBT MUHIPO'
   workbook.created = now
 
+  const isSpecificKelas = Boolean(filterKelas && filterKelas !== 'ALL')
   const usedNames = new Set<string>()
+
   items.forEach(({ rows, activeUjian }) => {
     const namaTopik = activeUjian?.mataPelajaran?.nama || activeUjian?.judul || 'Tes'
-    const sheetName = sanitizeSheetName(namaTopik, usedNames)
-    appendUjianWorksheet(workbook, {
-      rows,
-      activeUjian,
-      filterKelas,
-      sheetName,
-      now,
-    })
+    if (isSpecificKelas) {
+      const sheetName = sanitizeSheetName(`${namaTopik} - ${filterKelas}`, usedNames)
+      appendUjianWorksheet(workbook, {
+        rows,
+        activeUjian,
+        filterKelas,
+        sheetName,
+        now,
+      })
+    } else {
+      const grouped = groupRowsByKelas(rows)
+      if (grouped.length === 0) {
+        const sheetName = sanitizeSheetName(namaTopik, usedNames)
+        appendUjianWorksheet(workbook, {
+          rows: [],
+          activeUjian,
+          filterKelas: 'Semua Kelas',
+          sheetName,
+          now,
+        })
+      } else {
+        grouped.forEach(({ kelasName, kelasRows }) => {
+          const sheetName = sanitizeSheetName(`${namaTopik} - ${kelasName}`, usedNames)
+          appendUjianWorksheet(workbook, {
+            rows: kelasRows,
+            activeUjian,
+            filterKelas: kelasName,
+            sheetName,
+            now,
+          })
+        })
+      }
+    }
   })
 
-  const kelasLabel = filterKelas && filterKelas !== 'ALL' ? filterKelas : 'Semua Kelas'
-  const safeKelas = sanitizeFilePart(kelasLabel) || 'Semua_Kelas'
+  const safeKelas = isSpecificKelas ? sanitizeFilePart(filterKelas) || 'Kelas' : 'Per_Mapel_Kelas'
   await downloadWorkbook(
     workbook,
-    `Gabungan_Hasil_Tes_${safeKelas}_${exportFileTimestamp}.xlsx`
+    `Hasil_Tes_${safeKelas}_${exportFileTimestamp}.xlsx`
   )
 }

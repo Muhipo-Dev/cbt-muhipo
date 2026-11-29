@@ -25,6 +25,12 @@ export function TesRekapView({
   const [selectedKelas, setSelectedKelas] = useState('ALL')
 
   useEffect(() => {
+    if (ujianList.length > 0 && (!selectedUjianId || !ujianList.some((u) => u.id === selectedUjianId))) {
+      setSelectedUjianId(ujianList[0].id)
+    }
+  }, [ujianList, selectedUjianId])
+
+  useEffect(() => {
     if (selectedUjianId) {
       fetchRekap(selectedUjianId)
     }
@@ -45,7 +51,7 @@ export function TesRekapView({
     }
   }
 
-  const kkm = Number(data?.activeUjian?.bankSoal?.kkm ?? 75.0)
+  const kkm = Number(data?.activeUjian?.mataPelajaran?.kkm ?? data?.activeUjian?.bankSoal?.kkm ?? 75.0)
 
   const kelasOptions = Array.from(
     new Set((data?.hasilList || []).map((h: any) => h.siswa?.kelas?.nama).filter(Boolean))
@@ -155,7 +161,7 @@ export function TesRekapView({
             type="button"
             onClick={handleBackupHasilJson}
             title="Cadangkan detail hasil tes ini ke format JSON"
-            className="px-3.5 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/40 dark:hover:bg-teal-900/50 text-teal-700 dark:text-teal-300 font-bold text-xs border border-teal-200 dark:border-teal-800 flex items-center gap-1.5 transition cursor-pointer"
+            className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/40 dark:hover:bg-teal-900/50 text-teal-700 dark:text-teal-300 font-bold text-xs border border-teal-200 dark:border-teal-800 flex items-center gap-1.5 transition cursor-pointer touch-manipulation"
           >
             <Download className="w-4 h-4" />
             <span>Backup JSON</span>
@@ -164,7 +170,7 @@ export function TesRekapView({
           <button
             type="button"
             onClick={handleExportExcel}
-            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-2 shadow-md shadow-emerald-600/30 transition cursor-pointer shrink-0"
+            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-2 shadow-md shadow-emerald-600/30 transition cursor-pointer shrink-0 touch-manipulation"
           >
             <Download className="w-4 h-4" />
             <span>Unduh Rekap Excel</span>

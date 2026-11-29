@@ -408,7 +408,7 @@ export function TesTambahView({
           </div>
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed bg-white/60 dark:bg-slate-900/60 p-2.5 rounded-xl border border-blue-100/60 dark:border-white/5">
-            💡 <b>Petunjuk Singkat:</b> Kosongkan jika seluruh soal ditampilkan dan bebas dikumpulkan kapan saja. Jika <b>Min. Wajib Dijawab</b> diisi (misal: <i>25</i>), siswa wajib menjawab minimal 25 butir soal sebelum diperbolehkan menyelesaikan ujian.
+            💡 <b>Petunjuk Singkat:</b> Kosongkan jika seluruh soal ditampilkan dan bebas dikumpulkan kapan saja. Jika <b>Min. Wajib Dijawab</b> diisi (misal: <i>25</i>), siswa wajib menjawab minimal 25 butir soal sebelum diperbolehkan menyelesaikan ujian. <span className="font-semibold text-blue-700 dark:text-blue-300">Catatan: Jumlah Min. Wajib Dijawab tidak boleh lebih dari Maks. Soal Ditampilkan (maupun Min. Soal Ditampilkan / total soal topik).</span>
           </p>
         </div>
 

@@ -58,7 +58,7 @@ export function MultiTesExportPanel({
             json.data?.activeUjian || ujianList.find((u: any) => u.id === id)
           let rows = json.data?.hasilList || []
           if (filterKelas && filterKelas !== 'ALL') {
-            rows = rows.filter((h: any) => h.siswa?.kelas?.nama === filterKelas)
+            rows = rows.filter((h: any) => (h.siswa?.kelas?.nama || h.kelas) === filterKelas)
           }
           return { rows, activeUjian }
         })

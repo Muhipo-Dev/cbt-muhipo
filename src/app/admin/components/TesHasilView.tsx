@@ -27,6 +27,12 @@ export function TesHasilView({
   const [filterKelas, setFilterKelas] = useState('ALL')
 
   useEffect(() => {
+    if (ujianList.length > 0 && (!selectedUjianId || !ujianList.some((u) => u.id === selectedUjianId))) {
+      setSelectedUjianId(ujianList[0].id)
+    }
+  }, [ujianList, selectedUjianId])
+
+  useEffect(() => {
     if (selectedUjianId) {
       fetchHasil(selectedUjianId)
     }
@@ -138,8 +144,12 @@ export function TesHasilView({
       h.siswa?.nomorPeserta?.toLowerCase().includes(q) ||
       h.siswa?.kelas?.nama?.toLowerCase().includes(q)
 
-    const matchKelas = filterKelas === 'ALL' || h.siswa?.kelas?.nama === filterKelas
+    const matchKelas = filterKelas === 'ALL' || (h.siswa?.kelas?.nama || h.kelas) === filterKelas
     return matchSearch && matchKelas
+  }).sort((a: any, b: any) => {
+    const noA = String(a.siswa?.nomorPeserta || a.siswa?.username || '')
+    const noB = String(b.siswa?.nomorPeserta || b.siswa?.username || '')
+    return noA.localeCompare(noB, 'id', { numeric: true, sensitivity: 'base' })
   })
 
   return (
