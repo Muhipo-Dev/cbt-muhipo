@@ -380,19 +380,100 @@ export function buildSoalSpeechText(
   return parts.join(' ');
 }
 
+/**
+ * Memilih suara TTS WANITA Bahasa Indonesia ASLI (native id-ID) terbaik lintas platform:
+ * - Windows / Edge: Microsoft Gadis Online (Natural) / Microsoft Gadis
+ * - Chrome / Android: Google Bahasa Indonesia, Android TTS female (id-id-x-idc / id-id-x-idf / id-id-x-dfz)
+ * - Apple iOS / iPadOS / macOS: Damayanti
+ *
+ * PENTING:
+ * - Tidak pernah memilih suara non-Indonesia (en-US/en-GB) agar tidak berlogat asing/terjemahan.
+ * - Suara pria (Andika, Ardi, id-id-x-ide/idd) diposisikan sebagai cadangan terakhir hanya jika tidak ada suara wanita Indonesia.
+ * - Jika `preferLocalOnly` aktif (offline/LAN tanpa internet), hanya memilih suara Indonesia lokal (`localService === true`).
+ */
+export function selectBestIndonesianFemaleVoice(preferLocalOnly = false): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  try {
+    const voices = window.speechSynthesis.getVoices() || [];
+    if (voices.length === 0) return null;
+
+    const isNativeIndonesian = (v: SpeechSynthesisVoice): boolean => {
+      const lang = (v.lang || '').toLowerCase().replace('_', '-');
+      const name = (v.name || '').toLowerCase();
+      return (
+        lang === 'id' ||
+        lang.startsWith('id-') ||
+        lang.startsWith('in-id') ||
+        name.includes('indonesia') ||
+        /\b(gadis|damayanti|andika|ardi)\b/i.test(name)
+      );
+    };
+
+    const isOfflineLocal = (v: SpeechSynthesisVoice): boolean => {
+      if (!v.localService) return false;
+      const name = (v.name || '').toLowerCase();
+      return !/\bonline\b|\bcloud\b|\bnetwork\b/i.test(name);
+    };
+
+    const isOfflineBrowser = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const indoVoices = voices.filter(isNativeIndonesian);
+    if (indoVoices.length === 0) return null;
+
+    const candidates =
+      preferLocalOnly || isOfflineBrowser
+        ? indoVoices.filter(isOfflineLocal)
+        : indoVoices;
+
+    if (candidates.length === 0) return null;
+
+    const scoreVoice = (v: SpeechSynthesisVoice): number => {
+      const name = (v.name || '').toLowerCase();
+      const lang = (v.lang || '').toLowerCase().replace('_', '-');
+      let score = 0;
+
+      // Prioritas utama: Suara WANITA Bahasa Indonesia asli
+      const isFemaleIndo =
+        /\b(gadis|damayanti|female|wanita|perempuan|siti|ayu|putri|intan)\b/i.test(name) ||
+        /google\s+bahasa\s+indonesia/i.test(name) ||
+        /id-id-x-(idc|idf|dfz)/i.test(name);
+
+      // Deteksi suara PRIA Indonesia agar tidak terpilih selama masih ada suara wanita
+      const isMaleIndo =
+        /\b(andika|ardi|male|pria|laki)\b/i.test(name) ||
+        /id-id-x-(ide|idd)/i.test(name);
+
+      if (isFemaleIndo) score += 100;
+      if (isMaleIndo) score -= 80;
+
+      // Kualitas suara natural/neural & merek native Indonesia
+      if (/natural|neural/i.test(name)) score += 25;
+      if (/google\s+bahasa\s+indonesia/i.test(name)) score += 20;
+      if (/gadis|damayanti/i.test(name)) score += 20;
+      if (isOfflineLocal(v)) score += 15;
+      if (lang === 'id-id') score += 10;
+
+      return score;
+    };
+
+    const sorted = [...candidates].sort((a, b) => scoreVoice(b) - scoreVoice(a));
+    return sorted[0] || null;
+  } catch {
+    return null;
+  }
+}
+
 class CBTIndonesianTTS {
   private cachedVoice: SpeechSynthesisVoice | null = null;
   private isSpeakingNow = false;
   private sessionToken = 0;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private startWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
-  // Mode Offline-First: CBT sekolah sering berjalan di LAN lokal tanpa internet.
-  // Selalu prioritaskan voice localService === true agar TTS 100% jalan offline tanpa hang/network error!
-  private forceLocalOnly = true;
+  // Otomatis beralih ke local-only jika voice cloud gagal/timeout di jaringan LAN offline
+  private forceLocalOnly = false;
 
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      // Pre-warm daftar suara Bahasa Indonesia sejak awal agar kalimat pertama langsung memakai suara lokal offline
+      // Pre-warm daftar suara Wanita Bahasa Indonesia asli sejak awal
       this.resolveIndonesianVoice();
       if (typeof window.speechSynthesis.addEventListener === 'function') {
         window.speechSynthesis.addEventListener('voiceschanged', () => {
@@ -420,66 +501,12 @@ class CBTIndonesianTTS {
     };
   }
 
-  private isIndonesianVoice(v: SpeechSynthesisVoice): boolean {
-    const lang = (v.lang || '').toLowerCase();
-    const name = (v.name || '').toLowerCase();
-    return (
-      lang.startsWith('id') ||
-      lang.includes('id_') ||
-      lang.startsWith('in-id') ||
-      name.includes('indonesia')
-    );
-  }
-
-  private isStrictlyOfflineVoice(v: SpeechSynthesisVoice): boolean {
-    if (!v.localService) return false;
-    const name = (v.name || '').toLowerCase();
-    // Hindari voice yang secara eksplisit berlabel online/cloud/network
-    return !/\bonline\b|\bcloud\b|\bnetwork\b/i.test(name);
-  }
-
   private resolveIndonesianVoice(strictLocal = this.forceLocalOnly): SpeechSynthesisVoice | null {
     if (!this.isSupported()) return null;
-    try {
-      const voices = window.speechSynthesis.getVoices() || [];
-      if (voices.length === 0) return this.cachedVoice;
-
-      const indoVoices = voices.filter((v) => this.isIndonesianVoice(v));
-
-      // PRIORITAS 1 (WAJIB OFFLINE): Suara Bahasa Indonesia LOKAL (localService === true)
-      // Contoh: Microsoft Andika (Windows), Damayanti (iOS/macOS), Android Offline TTS (id-id-x-*-local), Samsung TTS
-      const localIndoVoices = indoVoices.filter((v) => this.isStrictlyOfflineVoice(v));
-      if (localIndoVoices.length > 0) {
-        const bestLocal =
-          localIndoVoices.find((v) => /andika|damayanti|gadis|ardi|local|samsung/i.test(v.name)) ||
-          localIndoVoices.find((v) => v.lang.toLowerCase() === 'id-id') ||
-          localIndoVoices[0];
-        this.cachedVoice = bestLocal;
-        return bestLocal;
-      }
-
-      // PRIORITAS 2 (Mode Offline / Tanpa Internet):
-      // Jika tidak ada suara id-ID lokal, cek apakah browser offline atau strictLocal aktif.
-      const isOfflineBrowser = typeof navigator !== 'undefined' && navigator.onLine === false;
-      if (strictLocal || isOfflineBrowser) {
-        // Jangan pernah memaksa voice cloud (localService === false) saat offline karena akan hang/gagal network.
-        // Biarkan utterance memakai local synthesizer default OS dengan lang='id-ID' (voice = null) atau local voice fallback.
-        const anyLocalVoice = voices.find((v) => this.isStrictlyOfflineVoice(v) && v.default) || null;
-        this.cachedVoice = anyLocalVoice;
-        return anyLocalVoice;
-      }
-
-      // PRIORITAS 3 (Fallback jika strictLocal dimatikan & ada internet):
-      if (indoVoices.length > 0) {
-        const bestOnline =
-          indoVoices.find((v) => /gadis|ardi|natural|google|damayanti|andika/i.test(v.name)) ||
-          indoVoices.find((v) => v.lang.toLowerCase() === 'id-id') ||
-          indoVoices[0];
-        this.cachedVoice = bestOnline;
-        return bestOnline;
-      }
-    } catch {
-      // silent
+    const selected = selectBestIndonesianFemaleVoice(strictLocal);
+    if (selected) {
+      this.cachedVoice = selected;
+      return selected;
     }
     return null;
   }
@@ -556,7 +583,9 @@ class CBTIndonesianTTS {
         utterance.pitch = 1.0;
         utterance.volume = 1.0;
 
-        const resolved = forceOsDefaultVoice ? null : this.resolveIndonesianVoice(true);
+        const resolved = forceOsDefaultVoice
+          ? this.resolveIndonesianVoice(true)
+          : this.resolveIndonesianVoice(this.forceLocalOnly);
         if (resolved) {
           utterance.voice = resolved;
           utterance.lang = resolved.lang || 'id-ID';

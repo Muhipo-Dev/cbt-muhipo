@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { recordAdminAuditLog } from '@/lib/admin-audit';
 
 // Urutan tabel dengan memperhatikan Foreign Key Constraints
 const TABLE_CONFIGS = [
@@ -356,6 +357,12 @@ export async function POST(request: NextRequest) {
         errors.push(msg.slice(0, 160));
       }
     }
+
+    await recordAdminAuditLog({
+      user,
+      action: 'RESTORE_DATABASE_SQL',
+      extraDetail: `melakukan impor/restore database SQL (${successCount} statement berhasil dieksekusi, ${skippedCount} dilewati).`,
+    });
 
     return NextResponse.json({
       success: true,

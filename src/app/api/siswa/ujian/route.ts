@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getCalibratedServerNow, computeAccurateExamRemainingSeconds } from '@/lib/exam-time';
+import { autoFinalizeExpiredLockedParticipants } from '@/lib/auto-finalize-locked';
 
 async function fetchActiveUjianCatalogFromDb() {
   return prisma.ujian.findMany({
@@ -94,7 +95,8 @@ export async function GET(request: NextRequest) {
       );
     });
 
-    // 2. Ambil seluruh record PesertaUjian milik siswa ini
+    // 2. Finalisasi otomatis peserta TERKUNCI yang jadwal tesnya sudah berakhir, lalu ambil record PesertaUjian
+    await autoFinalizeExpiredLockedParticipants({ siswaId: dbUser.id });
     const existingPesertaList = await prisma.pesertaUjian.findMany({
       where: { siswaId: dbUser.id },
     });

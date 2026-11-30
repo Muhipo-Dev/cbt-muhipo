@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useState, useMemo } from 'react'
+import React, { useEffect, useState, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import NextImage from 'next/image'
 import { AppNavbar } from '@/components/layout/AppNavbar'
@@ -241,6 +241,41 @@ export default function ComprehensiveAdminDashboard() {
 
     return () => clearInterval(timer)
   }, [activeTab, selectedProktorUjianId])
+
+  const lastTrackedTabRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!currentUser || !activeTab) return
+    if (activeTab === 'log_aktivitas') {
+      lastTrackedTabRef.current = activeTab
+      return
+    }
+    if (lastTrackedTabRef.current === activeTab) return
+    lastTrackedTabRef.current = activeTab
+
+    const tabLabels: Record<string, string> = {
+      dashboard: 'Dashboard Utama',
+      modul_topik: 'Modul & Topik Soal',
+      bank_soal: 'Bank Soal & Editor',
+      jadwal_ujian: 'Jadwal Tes & Token',
+      proktor_live: 'Proktor Live Monitoring',
+      hasil_koreksi: 'Hasil & Koreksi Ujian',
+      peserta_kelas: 'Peserta & Kelas',
+      pengguna_akses: 'Pengguna & Hak Akses',
+      file_manager: 'File Manager Media',
+      pengaturan: 'Pengaturan Sistem',
+      backup_data: 'Backup & Pemeliharaan',
+    }
+
+    fetch('/api/admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'TRACK_ADMIN_NAV',
+        tab: activeTab,
+        tabLabel: tabLabels[activeTab] || activeTab,
+      }),
+    }).catch(() => {})
+  }, [activeTab, currentUser])
 
   // Sinkronisasi URL query parameter ketika tab atau topik berubah + ekspos window.cbtAdminAI bagi ChatGPT Task / Gemini Task
   useEffect(() => {

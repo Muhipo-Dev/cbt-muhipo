@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { waitingRoomService } from '@/lib/waiting-room';
 import { getSessionUser } from '@/lib/auth';
+import { recordAdminAuditLog } from '@/lib/admin-audit';
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,6 +16,13 @@ export async function POST(req: NextRequest) {
       typeof body.maxRps === 'number' ? body.maxRps : undefined,
       typeof body.forceEnabled === 'boolean' ? body.forceEnabled : undefined,
     );
+
+    await recordAdminAuditLog({
+      user,
+      action: 'UPDATE_WAITING_ROOM_CONFIG',
+      body,
+      extraDetail: `memperbarui konfigurasi Waiting Room (maxCapacity: ${body.maxCapacity ?? '-'}, maxRps: ${body.maxRps ?? '-'}, forceEnabled: ${String(body.forceEnabled ?? '-')}).`,
+    });
 
     return NextResponse.json({ success: true, metrics });
   } catch (error: any) {

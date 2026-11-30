@@ -397,7 +397,7 @@ export async function POST(request: NextRequest) {
     const { action } = body;
 
     const response = await handleBackupPostAction(user, body);
-    if (response.status === 200 && action) {
+    if (response.status >= 200 && response.status < 300 && action) {
       const g = globalThis as unknown as {
         __cbtActiveUjianCatalogCache?: unknown;
         __cbtMulaiUjianCache?: Map<string, unknown>;
@@ -901,7 +901,7 @@ async function handleBackupPostAction(user: any, body: any): Promise<NextRespons
     // 2. RESET DATA HASIL UJIAN (Pembersihan Lembar Pengerjaan & Nilai)
     if (action === 'RESET_HASIL_UJIAN') {
       await prisma.jawabanPeserta.deleteMany({});
-      await prisma.logAktivitasUjian.deleteMany({});
+      await prisma.logAktivitasUjian.deleteMany({ where: { pesertaUjianId: { not: null } } });
       await prisma.pesertaUjian.deleteMany({});
 
       return NextResponse.json({
@@ -913,7 +913,7 @@ async function handleBackupPostAction(user: any, body: any): Promise<NextRespons
     // 3. RESET DATA SISWA (Hapus seluruh siswa dan data kelas)
     if (action === 'RESET_DATA_SISWA') {
       await prisma.jawabanPeserta.deleteMany({});
-      await prisma.logAktivitasUjian.deleteMany({});
+      await prisma.logAktivitasUjian.deleteMany({ where: { pesertaUjianId: { not: null } } });
       await prisma.pesertaUjian.deleteMany({});
       await prisma.user.deleteMany({ where: { role: 'SISWA' } });
       await prisma.ujianKelas.deleteMany({});

@@ -258,6 +258,7 @@ export function TesRekapView({
                 <th className="py-3.5 px-4">Waktu Masuk</th>
                 <th className="py-3.5 px-4">Waktu Selesai</th>
                 <th className="py-3.5 px-4">Durasi</th>
+                <th className="py-3.5 px-4 text-center">Benar / Salah / Kosong</th>
                 <th className="py-3.5 px-4 text-center">Poin PG</th>
                 <th className="py-3.5 px-4 text-center">Poin Esai</th>
                 <th className="py-3.5 px-4 text-center">Poin Total</th>
@@ -267,13 +268,13 @@ export function TesRekapView({
             <tbody className="divide-y divide-slate-200/60 dark:divide-white/5">
               {loading ? (
                 <tr>
-                  <td colSpan={11} className="text-center py-12 text-slate-400">
+                  <td colSpan={12} className="text-center py-12 text-slate-400">
                     Memuat rekapitulasi nilai...
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="text-center py-12 text-slate-400">
+                  <td colSpan={12} className="text-center py-12 text-slate-400">
                     Tidak ada data nilai peserta untuk filter ini.
                   </td>
                 </tr>
@@ -299,6 +300,24 @@ export function TesRekapView({
                       </td>
                       <td className="py-3.5 px-4 text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
                         {formatDurationBetween(p.waktuMulai, p.waktuSelesai)}
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1 text-[11px] font-mono font-bold">
+                          <span title="Benar" className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                            B:{p.jumlahBenar ?? 0}
+                          </span>
+                          {(p.jumlahSebagian ?? 0) > 0 && (
+                            <span title="Benar Sebagian" className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                              P:{p.jumlahSebagian}
+                            </span>
+                          )}
+                          <span title="Salah" className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300">
+                            S:{p.jumlahSalah ?? 0}
+                          </span>
+                          <span title="Kosong / Tidak Dijawab" className="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                            K:{p.jumlahKosong ?? 0}
+                          </span>
+                        </div>
                       </td>
                       <td className="py-3.5 px-4 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">
                         {p.nilaiPG ?? 0}

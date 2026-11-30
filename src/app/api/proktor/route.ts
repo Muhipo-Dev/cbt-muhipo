@@ -5,6 +5,7 @@ import { recordAdminAuditLog } from '@/lib/admin-audit';
 import { runAIProctorAnalysis } from '@/lib/pythonBridge';
 import { getCalibratedServerNow, computeAccurateExamRemainingSeconds } from '@/lib/exam-time';
 import { evaluateExamSubmissionItems } from '@/lib/cbt-scoring';
+import { autoFinalizeExpiredLockedParticipants } from '@/lib/auto-finalize-locked';
 
 // Cache snapshot monitoring proktor selama 4 detik agar 10 perangkat admin monitoring serentak
 // berbagi 1 query DB & 1 komputasi AI Proctor tanpa membebani server ujian 790 siswa.
@@ -210,6 +211,7 @@ export async function GET(request: NextRequest) {
 
     let pesertaList: any[] = [];
     if (activeUjian) {
+      await autoFinalizeExpiredLockedParticipants({ ujianId: activeUjian.id });
       const peserta = await prisma.pesertaUjian.findMany({
         where: { ujianId: activeUjian.id },
         include: {
@@ -620,7 +622,8 @@ export async function POST(request: NextRequest) {
           const orderIds = JSON.parse(pesertaUjian.urutanSoalIds);
           if (Array.isArray(orderIds) && orderIds.length > 0) {
             const orderSet = new Set(orderIds);
-            soalList = soalList.filter((s) => orderSet.has(s.id));
+            const filtered = soalList.filter((s) => orderSet.has(s.id));
+            if (filtered.length > 0) soalList = filtered;
           }
         } catch {}
       }
@@ -635,7 +638,8 @@ export async function POST(request: NextRequest) {
         modePenilaian: (pesertaUjian.ujian as any).modePenilaian,
       });
 
-      const forceFinishOps: any[] = gradeSummary.updates.map((item) =>
+      const sortedForceUpdates = [...gradeSummary.updates].sort((a, b) => a.soalId.localeCompare(b.soalId));
+      const forceFinishOps: any[] = sortedForceUpdates.map((item) =>
         prisma.jawabanPeserta.upsert({
           where: {
             pesertaUjianId_soalId: {

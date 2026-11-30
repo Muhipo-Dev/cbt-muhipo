@@ -1,8 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { resolveAuditPreContext, recordAdminAuditLog } from '@/lib/admin-audit';
+import {
+  resolveAuditPreContext,
+  recordAdminAuditLog,
+  MAX_ADMIN_AUDIT_LOGS,
+  ADMIN_AUDIT_ROLES,
+} from '@/lib/admin-audit';
 import bcrypt from 'bcryptjs';
+
+export const dynamic = 'force-dynamic';
 
 function generateRandomToken(length = 6): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -431,27 +438,43 @@ export async function GET(request: NextRequest) {
 
     if (tab === 'logs' || tab === 'audit' || tab === 'log_aktivitas') {
       const limitParam = Number(searchParams.get('limit')) || 250;
-      const takeCount = Math.min(1000, Math.max(20, limitParam));
-      const auditLogs = await prisma.logAktivitasUjian.findMany({
-        where: {
-          user: {
-            role: { in: ['SUPERADMIN', 'ADMIN', 'GURU', 'PROKTOR'] },
-          },
+      const takeCount = Math.min(MAX_ADMIN_AUDIT_LOGS, Math.max(20, limitParam));
+      const adminWhere = {
+        user: {
+          role: { in: [...ADMIN_AUDIT_ROLES] },
         },
-        take: takeCount,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          user: {
-            select: {
-              id: true,
-              name: true,
-              username: true,
-              role: true,
+      };
+      const [auditLogs, totalCount] = await Promise.all([
+        prisma.logAktivitasUjian.findMany({
+          where: adminWhere,
+          take: takeCount,
+          orderBy: { createdAt: 'desc' },
+          include: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                username: true,
+                role: true,
+              },
             },
           },
+        }),
+        prisma.logAktivitasUjian.count({ where: adminWhere }),
+      ]);
+      return NextResponse.json(
+        {
+          success: true,
+          data: auditLogs,
+          totalCount,
+          maxLimit: MAX_ADMIN_AUDIT_LOGS,
         },
-      });
-      return NextResponse.json({ success: true, data: auditLogs });
+        {
+          headers: {
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+          },
+        }
+      );
     }
 
     return NextResponse.json({ success: false, message: 'Tab invalid' }, { status: 400 });
@@ -492,9 +515,18 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    if (action === 'TRACK_ADMIN_NAV') {
+      await recordAdminAuditLog({
+        user,
+        action: 'TRACK_ADMIN_NAV',
+        body,
+      });
+      return NextResponse.json({ success: true });
+    }
+
     const preContext = await resolveAuditPreContext(action, body);
     const response = await handleAdminPostAction(user, body);
-    if (response.status === 200 && action) {
+    if (response.status >= 200 && response.status < 300 && action) {
       await recordAdminAuditLog({
         user,
         action,

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
+import { recordAdminAuditLog, ADMIN_AUDIT_ROLES } from '@/lib/admin-audit';
 
 export async function GET() {
   try {
@@ -15,6 +16,17 @@ export async function GET() {
 
 export async function POST() {
   // Logout
+  try {
+    const user = await getSessionUser();
+    if (user && (ADMIN_AUDIT_ROLES as readonly string[]).includes(user.role)) {
+      await recordAdminAuditLog({
+        user,
+        action: 'LOGOUT',
+      });
+    }
+  } catch {
+    // Non-blocking
+  }
   const response = NextResponse.json({ success: true, message: 'Logout berhasil' });
   response.cookies.set({
     name: 'cbt_token',

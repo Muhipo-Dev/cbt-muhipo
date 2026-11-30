@@ -132,10 +132,10 @@ function classifyLogCategory(aktivitas: string): {
     }
   }
 
-  if (act === 'LOGIN') {
+  if (act === 'LOGIN' || act === 'LOGOUT' || act === 'TRACK_ADMIN_NAV') {
     return {
       category: 'LOGIN_ACCESS',
-      label: 'Login Sistem',
+      label: act === 'LOGOUT' ? 'Logout Sistem' : act === 'TRACK_ADMIN_NAV' ? 'Navigasi Admin' : 'Login Sistem',
       badgeClass:
         'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
       Icon: LogIn,
@@ -158,6 +158,8 @@ export function LogAktivitasView({
   showConfirm,
 }: LogAktivitasViewProps) {
   const [logs, setLogs] = useState<AuditLogItem[]>(initialLogs)
+  const [totalCount, setTotalCount] = useState<number>(initialLogs.length)
+  const [maxLimit, setMaxLimit] = useState<number>(1500)
   const [loading, setLoading] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<LogCategoryFilter>('ALL')
@@ -166,10 +168,14 @@ export function LogAktivitasView({
   const fetchAuditLogs = useCallback(async (takeLimit = limit) => {
     setLoading(true)
     try {
-      const res = await fetch(`/api/admin?tab=logs&limit=${takeLimit}`)
+      const res = await fetch(`/api/admin?tab=logs&limit=${takeLimit}&_t=${Date.now()}`, {
+        cache: 'no-store',
+      })
       const json = await res.json()
       if (json.success && Array.isArray(json.data)) {
         setLogs(json.data)
+        if (typeof json.totalCount === 'number') setTotalCount(json.totalCount)
+        if (typeof json.maxLimit === 'number') setMaxLimit(json.maxLimit)
       }
     } catch {
       // silent
@@ -338,6 +344,8 @@ export function LogAktivitasView({
               <option value={100}>100 Log</option>
               <option value={250}>250 Log</option>
               <option value={500}>500 Log</option>
+              <option value={1000}>1000 Log</option>
+              <option value={1500}>1500 Log (Maks)</option>
             </select>
           </div>
         </div>
@@ -348,7 +356,9 @@ export function LogAktivitasView({
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           <span className="font-semibold flex items-center gap-1.5">
             <Filter className="w-3.5 h-3.5 text-blue-600" />
-            <span>Menampilkan {filteredLogs.length} catatan aktivitas sistem</span>
+            <span>
+              Menampilkan {filteredLogs.length} dari {totalCount} log tersimpan (Batas maks. {maxLimit} log)
+            </span>
           </span>
           <span className="font-mono text-[11px]">Zona Waktu: WIB (Asia/Jakarta)</span>
         </div>

@@ -126,6 +126,10 @@ function appendUjianWorksheet(
     'Tanggal & Jam Masuk',
     'Tanggal & Jam Selesai',
     'Durasi Pengerjaan',
+    'Total Soal',
+    'Benar',
+    'Salah',
+    'Kosong',
     isPoinSoal ? 'Poin PG / Pilihan' : 'Nilai PG / Pilihan',
     isPoinSoal ? 'Poin Isian & Esai' : 'Nilai Isian & Esai',
     isPoinSoal ? 'Poin Total' : 'Nilai Total',
@@ -180,7 +184,9 @@ function appendUjianWorksheet(
   })
 
   sortedRows.forEach((p: any, idx: number) => {
-    const totalPoin = Number(Number(p.nilaiTotal ?? 0).toFixed(2))
+    const poinPG = isPoinSoal ? Math.round(Number(p.nilaiPG || 0)) : Number(Number(p.nilaiPG || 0).toFixed(2))
+    const poinEsai = isPoinSoal ? Math.round(Number(p.nilaiEsai || 0)) : Number(Number(p.nilaiEsai || 0).toFixed(2))
+    const totalPoin = isPoinSoal ? poinPG + poinEsai : Number(Number(p.nilaiTotal ?? 0).toFixed(2))
     const rowValues = [
       idx + 1,
       sanitizeExcelText(p.siswa?.name || '-'),
@@ -189,8 +195,12 @@ function appendUjianWorksheet(
       formatDateTimeId(p.waktuMulai),
       formatDateTimeId(p.waktuSelesai),
       formatDurationBetween(p.waktuMulai, p.waktuSelesai),
-      Number(Number(p.nilaiPG || 0).toFixed(2)),
-      Number(Number(p.nilaiEsai || 0).toFixed(2)),
+      Number(p.totalSoal ?? 0),
+      Number(p.jumlahBenar ?? 0),
+      Number(p.jumlahSalah ?? 0),
+      Number(p.jumlahKosong ?? 0),
+      poinPG,
+      poinEsai,
       totalPoin,
       sanitizeExcelText(p.status || '-'),
     ]
@@ -205,8 +215,8 @@ function appendUjianWorksheet(
       cell.font = {
         name: 'Calibri',
         size: 10.5,
-        bold: colIdx === 9,
-        color: { argb: colIdx === 9 ? 'FF1D4ED8' : 'FF0F172A' },
+        bold: colIdx === 13,
+        color: { argb: colIdx === 13 ? 'FF1D4ED8' : 'FF0F172A' },
       }
       if (isEven) {
         cell.fill = {
@@ -216,7 +226,7 @@ function appendUjianWorksheet(
         }
       }
 
-      const centerCols = new Set([0, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+      const centerCols = new Set([0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
       cell.alignment = {
         vertical: 'middle',
         horizontal: centerCols.has(colIdx) ? 'center' : 'left',

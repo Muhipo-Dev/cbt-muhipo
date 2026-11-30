@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { comparePassword, signToken } from '@/lib/auth';
+import { pruneAdminAuditLogs, ADMIN_AUDIT_ROLES } from '@/lib/admin-audit';
 
 // Proteksi Brute-Force Login per (IP + Username) agar 790 siswa di 1 Wi-Fi NAT sekolah tidak saling memblokir,
 // namun percobaan tebak password Admin/Guru/Siswa langsung diblokir sementara setelah 8 kali gagal dalam 5 menit.
@@ -116,6 +117,9 @@ export async function POST(request: NextRequest) {
         detail: `Pengguna ${user.name} (${user.role}) berhasil login ke CBT MUHIPO.`,
       },
     });
+    if ((ADMIN_AUDIT_ROLES as readonly string[]).includes(user.role)) {
+      await pruneAdminAuditLogs();
+    }
 
     // 4. Generate JWT Token
     const token = await signToken({

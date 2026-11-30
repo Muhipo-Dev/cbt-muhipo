@@ -23,6 +23,7 @@ export function TesHasilView({
   const [selectedUjianId, setSelectedUjianId] = useState(ujianList[0]?.id || '')
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(false)
+  const [regrading, setRegrading] = useState(false)
   const [search, setSearch] = useState('')
   const [filterKelas, setFilterKelas] = useState('ALL')
 
@@ -51,6 +52,44 @@ export function TesHasilView({
     } finally {
       setLoading(false)
     }
+  }
+
+  // Hitung Ulang Nilai Massal oleh Admin (tanpa menghapus jawaban siswa)
+  const handleRecalculateUjian = () => {
+    if (!selectedUjianId || regrading) return
+    const currentUjian = data?.activeUjian || ujianList.find((u: any) => u.id === selectedUjianId)
+    showConfirm(
+      'Hitung Ulang Nilai Ujian',
+      `Hitung ulang nilai seluruh peserta pada "${currentUjian?.judul || 'ujian ini'}" sesuai kunci jawaban terbaru? Jawaban siswa tidak akan dihapus.`,
+      async () => {
+        try {
+          setRegrading(true)
+          const res = await fetch('/api/guru/koreksi', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'AUTO_GRADE_UJIAN',
+              ujianId: selectedUjianId,
+            }),
+          })
+          const json = await res.json()
+          if (json.success) {
+            showNotification(
+              'Hitung Ulang Berhasil',
+              json.message || `Nilai ${json.gradedCount || 0} peserta berhasil dihitung ulang.`,
+              'success'
+            )
+            await fetchHasil(selectedUjianId)
+          } else {
+            showNotification('Gagal', json.message || 'Gagal menghitung ulang nilai.', 'error')
+          }
+        } catch (err: any) {
+          showNotification('Gagal', 'Terjadi kesalahan: ' + err.message, 'error')
+        } finally {
+          setRegrading(false)
+        }
+      }
+    )
   }
 
   // Backup Hasil Tes (JSON)
@@ -169,6 +208,18 @@ export function TesHasilView({
         <div className="flex items-center gap-2.5 flex-wrap">
           <button
             type="button"
+            onClick={handleRecalculateUjian}
+            disabled={regrading || !selectedUjianId}
+            data-ai-action="recalculate-ujian"
+            title="Hitung ulang nilai seluruh peserta sesuai kunci jawaban terbaru tanpa menghapus jawaban"
+            className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-xs shadow-sm flex items-center gap-1.5 transition cursor-pointer touch-manipulation active:scale-[0.98]"
+          >
+            <RotateCcw className={`w-4 h-4 ${regrading ? 'animate-spin' : ''}`} />
+            <span>{regrading ? 'Menghitung Ulang...' : 'Hitung Ulang Nilai'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportExcel}
             title="Ekspor rincian hasil tes peserta ke file Excel (.xlsx)"
             className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm flex items-center gap-1.5 transition cursor-pointer touch-manipulation active:scale-[0.98]"
@@ -248,6 +299,7 @@ export function TesHasilView({
                 <th className="py-3.5 px-4">Waktu Masuk</th>
                 <th className="py-3.5 px-4">Waktu Selesai</th>
                 <th className="py-3.5 px-4">Durasi</th>
+                <th className="py-3.5 px-4 text-center">Benar / Salah / Kosong</th>
                 <th className="py-3.5 px-4 text-center">Poin PG</th>
                 <th className="py-3.5 px-4 text-center">Poin Esai</th>
                 <th className="py-3.5 px-4 text-center">Poin Total</th>
@@ -258,13 +310,13 @@ export function TesHasilView({
             <tbody className="divide-y divide-slate-200/60 dark:divide-white/5">
               {loading ? (
                 <tr>
-                  <td colSpan={11} className="text-center py-12 text-slate-400">
+                  <td colSpan={12} className="text-center py-12 text-slate-400">
                     Memuat hasil tes...
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="text-center py-12 text-slate-400">
+                  <td colSpan={12} className="text-center py-12 text-slate-400">
                     Tidak ada data pengerjaan peserta yang ditemukan.
                   </td>
                 </tr>
@@ -288,6 +340,24 @@ export function TesHasilView({
                     </td>
                     <td className="py-3.5 px-4 text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
                       {formatDurationBetween(p.waktuMulai, p.waktuSelesai)}
+                    </td>
+                    <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1 text-[11px] font-mono font-bold">
+                        <span title="Benar" className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                          B:{p.jumlahBenar ?? 0}
+                        </span>
+                        {(p.jumlahSebagian ?? 0) > 0 && (
+                          <span title="Benar Sebagian" className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                            P:{p.jumlahSebagian}
+                          </span>
+                        )}
+                        <span title="Salah" className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300">
+                          S:{p.jumlahSalah ?? 0}
+                        </span>
+                        <span title="Kosong / Tidak Dijawab" className="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          K:{p.jumlahKosong ?? 0}
+                        </span>
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 text-center font-bold text-slate-700 dark:text-slate-300">
                       {p.nilaiPG ?? 0}

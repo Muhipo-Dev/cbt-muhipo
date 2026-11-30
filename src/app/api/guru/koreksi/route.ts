@@ -8,6 +8,7 @@ import {
   evaluateEsaiOtomatis,
   evaluateExamSubmissionItems,
 } from '@/lib/cbt-scoring';
+import { autoFinalizeExpiredLockedParticipants } from '@/lib/auto-finalize-locked';
 
 function resolveAssignedSoalList<T extends { id: string }>(fullSoalList: T[], urutanSoalIds?: string | null): T[] {
   if (!urutanSoalIds) return fullSoalList;
@@ -54,6 +55,9 @@ export async function GET(request: NextRequest) {
         include: {
           mataPelajaran: {
             include: {
+              _count: {
+                select: { soalList: true },
+              },
               soalList: {
                 where: { tipeSoal: { in: ['ESAI', 'ISIAN'] } },
                 orderBy: { nomorUrut: 'asc' },
@@ -64,6 +68,7 @@ export async function GET(request: NextRequest) {
       });
 
       if (activeUjian) {
+        await autoFinalizeExpiredLockedParticipants({ ujianId: activeUjianId });
         const peserta = await prisma.pesertaUjian.findMany({
           where: { ujianId: activeUjianId },
           include: {
@@ -85,12 +90,65 @@ export async function GET(request: NextRequest) {
           orderBy: { siswa: { name: 'asc' } },
         });
 
-        hasilList = peserta.map((p) => ({
-          ...p,
-          nilaiPG: p.nilaiPG != null ? Number(Number(p.nilaiPG).toFixed(2)) : 0,
-          nilaiEsai: p.nilaiEsai != null ? Number(Number(p.nilaiEsai).toFixed(2)) : 0,
-          nilaiTotal: p.nilaiTotal != null ? Number(Number(p.nilaiTotal).toFixed(2)) : 0,
-        }));
+        const bankSoalCount = activeUjian.mataPelajaran?._count?.soalList || 0;
+
+        hasilList = peserta.map((p) => {
+          let totalSoal = bankSoalCount;
+          if (p.urutanSoalIds) {
+            try {
+              const parsed = JSON.parse(p.urutanSoalIds);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                totalSoal = parsed.length;
+              }
+            } catch {}
+          }
+          if (totalSoal === 0 && activeUjian.maxSoal) {
+            totalSoal = Number(activeUjian.maxSoal) || 0;
+          }
+
+          let jumlahBenar = 0;
+          let jumlahSebagian = 0;
+          let jumlahSalah = 0;
+
+          for (const j of p.jawabanPeserta) {
+            const raw = (j.jawabanDipilih ?? '').trim();
+            const isAnswered = Boolean(raw && raw !== '[]' && raw !== '{}');
+            if (!isAnswered) continue;
+
+            const skorVal = Number(j.skor ?? 0);
+            if (j.isBenar === true) {
+              jumlahBenar++;
+            } else if (skorVal > 0) {
+              jumlahSebagian++;
+            } else {
+              jumlahSalah++;
+            }
+          }
+
+          const totalDijawab = jumlahBenar + jumlahSebagian + jumlahSalah;
+          const jumlahKosong = Math.max(0, totalSoal - totalDijawab);
+
+          const isPoinMode = String((activeUjian as any).modePenilaian || 'POIN_SOAL').toUpperCase() === 'POIN_SOAL';
+          const formatScore = (val: number | null | undefined) => {
+            const num = val != null ? Number(val) : 0;
+            return isPoinMode ? Math.round(num) : Number(num.toFixed(2));
+          };
+          const fmtPG = formatScore(p.nilaiPG);
+          const fmtEsai = formatScore(p.nilaiEsai);
+          const fmtTotal = isPoinMode ? fmtPG + fmtEsai : formatScore(p.nilaiTotal);
+
+          return {
+            ...p,
+            totalSoal,
+            jumlahBenar,
+            jumlahSebagian,
+            jumlahSalah,
+            jumlahKosong,
+            nilaiPG: fmtPG,
+            nilaiEsai: fmtEsai,
+            nilaiTotal: fmtTotal,
+          };
+        });
       }
     }
 
@@ -238,7 +296,8 @@ export async function POST(request: NextRequest) {
           modePenilaian: (p.ujian as any).modePenilaian,
         });
 
-        const gradeTxOps: any[] = summary.updates.map((item) =>
+        const sortedUpdates = [...summary.updates].sort((a, b) => a.soalId.localeCompare(b.soalId));
+        const gradeTxOps: any[] = sortedUpdates.map((item) =>
           prisma.jawabanPeserta.upsert({
             where: {
               pesertaUjianId_soalId: {

@@ -5,6 +5,8 @@
  * - Mobile & Tablet: Android (Chrome, Brave, Firefox, Exambro WebView), iOS/iPadOS (Safari, Chrome for iOS, SEB)
  */
 
+import { selectBestIndonesianFemaleVoice } from './cbt-tts';
+
 export interface DeviceSecurityInfo {
   isIOS: boolean;
   isAndroid: boolean;
@@ -148,34 +150,17 @@ class CBTSecurityAudio {
   private activeUtterance: SpeechSynthesisUtterance | null = null;
 
   /**
-   * Memilih suara Bahasa Indonesia OFFLINE LOKAL (localService === true) sebagai prioritas utama
-   * agar peringatan suara keamanan tetap 100% bekerja di LAN sekolah tanpa koneksi internet!
+   * Memilih suara WANITA Bahasa Indonesia ASLI (native id-ID: Gadis, Damayanti, Google Bahasa Indonesia)
+   * tanpa pernah jatuh ke suara berlogat asing (en-US/en-GB).
    */
   private resolveBestIndonesianVoice(): SpeechSynthesisVoice | null {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
     try {
-      const voices = window.speechSynthesis.getVoices() || [];
-      if (voices.length === 0) return this.cachedIndonesianVoice;
-
-      const isIdVoice = (v: SpeechSynthesisVoice) => {
-        const lang = (v.lang || '').toLowerCase();
-        const name = (v.name || '').toLowerCase();
-        return lang.startsWith('id') || lang.startsWith('in-id') || name.includes('indonesia');
-      };
-      const isOfflineLocal = (v: SpeechSynthesisVoice) =>
-        Boolean(v.localService) && !/\bonline\b|\bcloud\b|\bnetwork\b/i.test(v.name || '');
-
-      const localIdVoices = voices.filter((v) => isIdVoice(v) && isOfflineLocal(v));
-      if (localIdVoices.length > 0) {
-        const preferredLocal =
-          localIdVoices.find((v) => /andika|damayanti|gadis|ardi|local|samsung/i.test(v.name)) ||
-          localIdVoices[0];
-        this.cachedIndonesianVoice = preferredLocal;
-        return preferredLocal;
+      const selected = selectBestIndonesianFemaleVoice(false);
+      if (selected) {
+        this.cachedIndonesianVoice = selected;
+        return selected;
       }
-
-      // Jika tidak ada suara id-ID lokal, jangan paksa voice cloud (yang akan gagal/hang di LAN offline)
-      return null;
     } catch {}
     return this.cachedIndonesianVoice;
   }

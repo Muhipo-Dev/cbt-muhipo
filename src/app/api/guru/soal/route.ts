@@ -246,7 +246,7 @@ export async function POST(request: NextRequest) {
 
     const preContext = await resolveAuditPreContext(action, body);
     const response = await handleGuruSoalPostAction(user, body);
-    if (response.status === 200 && action) {
+    if (response.status >= 200 && response.status < 300 && action) {
       await recordAdminAuditLog({
         user,
         action,
@@ -887,17 +887,68 @@ async function handleGuruSoalPostAction(user: any, body: any): Promise<NextRespo
           },
         });
 
-        // Update opsi jawaban secara konsisten
-        await prisma.opsiJawaban.deleteMany({ where: { soalId } });
-        if (isChoiceType && finalOpsiToSave && finalOpsiToSave.length > 0) {
-          await prisma.opsiJawaban.createMany({
-            data: finalOpsiToSave.map((o) => ({
-              soalId,
-              label: o.label,
-              konten: o.konten,
-              isBenar: o.isBenar,
-            })),
+        // Update opsi jawaban secara in-place (MEMPERTAHANKAN ID opsi lama agar jawaban siswa tidak menjadi orphan!)
+        if (!isChoiceType || !finalOpsiToSave || finalOpsiToSave.length === 0) {
+          await prisma.opsiJawaban.deleteMany({ where: { soalId } });
+        } else {
+          const existingOpsiList = await prisma.opsiJawaban.findMany({
+            where: { soalId },
+            orderBy: { label: 'asc' },
           });
+          const existingById = new Map(existingOpsiList.map((eo) => [eo.id, eo]));
+          const existingByLabel = new Map(existingOpsiList.map((eo) => [eo.label.trim().toUpperCase(), eo]));
+          const keptIds = new Set<string>();
+          const opsiTxOps: any[] = [];
+
+          for (const o of finalOpsiToSave as Array<{ id?: string; label: string; konten: string; isBenar: boolean; gambar?: string | null }>) {
+            const normLabel = String(o.label || '').trim().toUpperCase();
+            const matched =
+              (o.id && existingById.get(o.id)) ||
+              existingByLabel.get(normLabel) ||
+              null;
+
+            if (matched && !keptIds.has(matched.id)) {
+              keptIds.add(matched.id);
+              opsiTxOps.push(
+                prisma.opsiJawaban.update({
+                  where: { id: matched.id },
+                  data: {
+                    label: o.label,
+                    konten: o.konten,
+                    isBenar: o.isBenar,
+                    ...(o.gambar !== undefined ? { gambar: o.gambar } : {}),
+                  },
+                })
+              );
+            } else {
+              opsiTxOps.push(
+                prisma.opsiJawaban.create({
+                  data: {
+                    soalId,
+                    label: o.label,
+                    konten: o.konten,
+                    isBenar: o.isBenar,
+                    ...(o.gambar !== undefined ? { gambar: o.gambar } : {}),
+                  },
+                })
+              );
+            }
+          }
+
+          const toDeleteIds = existingOpsiList
+            .map((eo) => eo.id)
+            .filter((id) => !keptIds.has(id));
+          if (toDeleteIds.length > 0) {
+            opsiTxOps.push(
+              prisma.opsiJawaban.deleteMany({
+                where: { id: { in: toDeleteIds } },
+              })
+            );
+          }
+
+          if (opsiTxOps.length > 0) {
+            await prisma.$transaction(opsiTxOps);
+          }
         }
 
         if (effectiveMapelId) {

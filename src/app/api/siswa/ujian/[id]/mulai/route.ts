@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getCalibratedServerNow, computeAccurateExamRemainingSeconds } from '@/lib/exam-time';
+import { buildStudentSoalOrder } from '@/lib/soal-order';
 
 // Cache 10 detik khusus payload paket ujian + bank soal (read-only) agar 790 siswa mulai serentak tidak memukul DB 790x
 const UJIAN_BUNDLE_CACHE_TTL_MS = 10_000;
@@ -235,39 +236,17 @@ export async function POST(
       }, { status: 403 });
     }
 
-    // Helper pembentuk urutan soal per siswa (Fisher-Yates Shuffle)
+    // Helper pembentuk urutan soal per siswa:
+    // - Soal pilihan (PG, PG_KOMPLEKS, BENAR_SALAH, MENJODOHKAN) diacak bila acakSoal aktif
+    // - Soal ISIAN / ESAI TIDAK diacak, selalu berurutan dari nomor awal hingga akhir
     const generateStudentSoalOrder = () => {
-      const soalIds = (ujian.mataPelajaran.soalList as any[]).map((s: any) => s.id);
-      const totalTersedia = soalIds.length;
-      let targetCount = totalTersedia;
-      let minLimit = (ujian as any).minSoal && (ujian as any).minSoal > 0 ? Number((ujian as any).minSoal) : null;
-      let maxLimit = (ujian as any).maxSoal && (ujian as any).maxSoal > 0 ? Number((ujian as any).maxSoal) : null;
-
-      if (minLimit && maxLimit && minLimit > maxLimit) {
-        const temp = minLimit;
-        minLimit = maxLimit;
-        maxLimit = temp;
-      }
-
-      if (maxLimit) {
-        if (minLimit && minLimit < maxLimit) {
-          targetCount = Math.floor(Math.random() * (maxLimit - minLimit + 1)) + minLimit;
-        } else {
-          targetCount = maxLimit;
-        }
-        targetCount = Math.min(targetCount, totalTersedia);
-      } else if (minLimit) {
-        targetCount = Math.min(minLimit, totalTersedia);
-      }
-
-      if (ujian.acakSoal || maxLimit || minLimit) {
-        for (let i = soalIds.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [soalIds[i], soalIds[j]] = [soalIds[j], soalIds[i]];
-        }
-      }
-
-      return JSON.stringify(soalIds.slice(0, targetCount));
+      const orderedIds = buildStudentSoalOrder({
+        soalList: ujian.mataPelajaran.soalList as any[],
+        acakSoal: Boolean(ujian.acakSoal),
+        minSoal: (ujian as any).minSoal,
+        maxSoal: (ujian as any).maxSoal,
+      });
+      return JSON.stringify(orderedIds);
     };
 
     const ipAddr =

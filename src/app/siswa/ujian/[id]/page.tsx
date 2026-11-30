@@ -1460,18 +1460,24 @@ export default function LembarUjianPage({
         pType === 'pen' ||
         (pType === undefined && typeof window !== 'undefined' && 'ontouchstart' in window);
       if (!isTouchContext) {
-        cbtSecurityAudio.playWarningBuzzer();
-        setCheatWarning('Pemberitahuan: Menu klik kanan dinonaktifkan selama pelaksanaan ujian.');
+        dispatchAreaViolation(
+          'SECURITY_ALERT',
+          'Upaya membuka menu klik kanan terdeteksi selama pelaksanaan ujian.',
+          'Perhatian. Penggunaan menu klik kanan tidak diperkenankan selama pelaksanaan ujian.'
+        );
       }
     };
 
     const handleCopyCutPaste = (e: ClipboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      cbtSecurityAudio.playWarningBuzzer();
       const actionName =
         e.type === 'copy' ? 'menyalin teks' : e.type === 'cut' ? 'memotong teks' : 'menempelkan teks';
-      setCheatWarning(`Pemberitahuan: Fitur ${actionName} dinonaktifkan selama pelaksanaan ujian berlangsung.`);
+      dispatchAreaViolation(
+        'SECURITY_ALERT',
+        `Upaya ${actionName} terdeteksi selama pelaksanaan ujian.`,
+        `Perhatian. Aktivitas ${actionName} tidak diperkenankan demi menjaga kejujuran akademik.`
+      );
     };
 
     const handleSelectStart = (e: Event) => {
@@ -2264,7 +2270,7 @@ export default function LembarUjianPage({
               disabled={isRefreshingSoal}
               aria-label="Muat ulang soal (bebas pelanggaran)"
               title="Refresh Soal (F5) — Muat ulang soal & sinkronisasi jawaban tanpa pelanggaran"
-              className="min-h-[38px] min-w-[38px] px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95 disabled:opacity-60 touch-manipulation"
+              className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95 disabled:opacity-60 touch-manipulation"
             >
               <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isRefreshingSoal ? 'animate-spin text-blue-600 dark:text-blue-400' : ''}`} aria-hidden="true" />
               <span className="hidden xl:inline">{isRefreshingSoal ? 'Memuat...' : 'Refresh'}</span>
