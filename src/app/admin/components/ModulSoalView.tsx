@@ -1690,12 +1690,33 @@ export function ModulSoalView({
                     const imageItem = items.find((item) => item.type.startsWith('image/'))
                     const files = Array.from(e.clipboardData?.files || [])
                     const imageFileFromList = files.find((f) => f.type.startsWith('image/'))
-                    const file = imageItem?.getAsFile() || imageFileFromList || null
+                    let file: File | null = imageItem?.getAsFile() || imageFileFromList || null
+
+                    // Dukung juga paste HTML yang mengandung gambar base64 (copy-paste dari Word/Docs/Browser)
+                    if (!file) {
+                      const htmlData = e.clipboardData?.getData('text/html') || ''
+                      const base64Match = htmlData.match(/src=["'](data:image\/([^;]+);base64,([^"']+))["']/i)
+                      if (base64Match) {
+                        try {
+                          const mimeExt = base64Match[2].toLowerCase().replace('jpeg', 'jpg')
+                          const byteChars = atob(base64Match[3])
+                          const byteNumbers = new Array(byteChars.length)
+                          for (let i = 0; i < byteChars.length; i++) {
+                            byteNumbers[i] = byteChars.charCodeAt(i)
+                          }
+                          const blob = new Blob([new Uint8Array(byteNumbers)], { type: `image/${base64Match[2]}` })
+                          file = new File([blob], `clipboard_${Date.now()}.${mimeExt}`, { type: blob.type })
+                        } catch {
+                          file = null
+                        }
+                      }
+                    }
+
                     if (file) {
                       e.preventDefault()
                       try {
                         const formData = new FormData()
-                        formData.append('file', file)
+                        formData.append('file', file, file.name || `clipboard_${Date.now()}.png`)
                         const res = await fetch('/api/admin/files', { method: 'POST', body: formData })
                         const data = await res.json()
                         const uploadedUrl = data?.data?.[0]?.url || data?.url
@@ -1703,9 +1724,12 @@ export function ModulSoalView({
                           insertTextAtCursor(
                             `<img src="${uploadedUrl}" alt="Gambar Soal" class="cbt-zoomable-media my-2 max-h-72 max-w-full object-contain cursor-zoom-in" />`
                           )
+                          showNotification('Gambar Ditempel', 'Gambar dari clipboard berhasil diunggah dan disisipkan ke soal.', 'success')
+                        } else {
+                          showNotification('Gagal Tempel Gambar', data?.message || 'Gagal mengunggah gambar dari clipboard.', 'error')
                         }
                       } catch {
-                        // Abaikan jika gagal upload
+                        showNotification('Gagal Tempel Gambar', 'Koneksi terganggu saat mengunggah gambar dari clipboard.', 'error')
                       }
                       return
                     }

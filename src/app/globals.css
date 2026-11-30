@@ -1030,32 +1030,94 @@ html.android-kiosk-webview *:not(input):not(textarea):not([contenteditable="true
 }
 
 /* ==========================================================================
-   AKSESIBILITAS TUNA NETRA, KEYBOARD NAVIGATION & WINDOWS HIGH CONTRAST
+   AKSESIBILITAS TUNA NETRA, KEYBOARD NAVIGATION & MODE KONTRAS TINGGI OPT-IN
    - Indikator fokus jelas (:focus-visible) untuk navigasi Tab, Windows Narrator,
      NVDA, JAWS, dan ChromeVox
-   - Dukungan penuh Windows High Contrast Mode (forced-colors: active)
+   - Mencegah pemaksaan forced-colors otomatis di Chrome Windows 7 / Windows 10 ke bawah
+     agar warna & tata letak ujian tetap nyaman dibaca secara default.
+   - Mode Kontras Tinggi aktif HANYA jika peserta menekan tombol Kontras Tinggi
+     di navbar ujian (class .cbt-high-contrast pada <html>).
    ========================================================================== */
 :where(button, a, input, select, textarea, [role="button"], [role="radio"], [role="checkbox"], [tabindex]):focus-visible {
   outline: 3px solid #2563eb !important;
   outline-offset: 2px !important;
 }
 
-@media (forced-colors: active) {
-  button,
-  [role="button"],
-  [role="radio"],
-  [role="checkbox"],
-  input,
-  select,
-  textarea {
-    border: 1px solid ButtonText !important;
-  }
-
-  [aria-checked="true"],
-  [aria-pressed="true"],
-  [aria-current="step"] {
-    outline: 3px solid Highlight !important;
-    outline-offset: 1px !important;
-  }
+/* Jangan paksakan forced-colors Windows 7/10 Chrome secara otomatis kecuali user mengaktifkan Mode Kontras Tinggi */
+html:not(.cbt-high-contrast),
+html:not(.cbt-high-contrast) body {
+  forced-color-adjust: none;
 }
+
+/* Mode Kontras Tinggi Khusus Area Ujian (Opt-in via tombol Aksesibilitas di Navbar Ujian) */
+html.cbt-high-contrast,
+html.cbt-high-contrast body,
+html.cbt-high-contrast .cbt-exam-shell {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+}
+
+html.cbt-high-contrast header,
+html.cbt-high-contrast nav,
+html.cbt-high-contrast main,
+html.cbt-high-contrast section,
+html.cbt-high-contrast article,
+html.cbt-high-contrast .cbt-exam-card,
+html.cbt-high-contrast .cbt-exam-topbar {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+  border-color: #ffe600 !important;
+}
+
+html.cbt-high-contrast h1,
+html.cbt-high-contrast h2,
+html.cbt-high-contrast h3,
+html.cbt-high-contrast p,
+html.cbt-high-contrast span,
+html.cbt-high-contrast label,
+html.cbt-high-contrast li,
+html.cbt-high-contrast td,
+html.cbt-high-contrast th {
+  color: #ffffff !important;
+}
+
+html.cbt-high-contrast button,
+html.cbt-high-contrast [role="button"],
+html.cbt-high-contrast [role="radio"],
+html.cbt-high-contrast [role="checkbox"],
+html.cbt-high-contrast input,
+html.cbt-high-contrast select,
+html.cbt-high-contrast textarea {
+  background-color: #0a0a0a !important;
+  color: #ffffff !important;
+  border: 2px solid #ffe600 !important;
+}
+
+html.cbt-high-contrast button:hover,
+html.cbt-high-contrast [role="button"]:hover {
+  background-color: #1f1f00 !important;
+}
+
+html.cbt-high-contrast [aria-checked="true"],
+html.cbt-high-contrast [aria-pressed="true"],
+html.cbt-high-contrast [aria-current="step"] {
+  background-color: #ffe600 !important;
+  color: #000000 !important;
+  border-color: #ffffff !important;
+  outline: 3px solid #ffffff !important;
+  outline-offset: 1px !important;
+}
+
+html.cbt-high-contrast [aria-checked="true"] *,
+html.cbt-high-contrast [aria-pressed="true"] *,
+html.cbt-high-contrast [aria-current="step"] * {
+  color: #000000 !important;
+}
+
+/* Dukungan Sentuh 1 Jari (Scroll & Geser) & 2 Jari (Pinch-to-Zoom) pada Area Ujian */
+#cbt-question-zoom-stage {
+  touch-action: pan-x pan-y pinch-zoom;
+  -webkit-overflow-scrolling: touch;
+}
+
 

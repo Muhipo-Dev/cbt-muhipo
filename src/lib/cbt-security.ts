@@ -228,12 +228,12 @@ class CBTSecurityAudio {
   }
 
   /**
-   * Nada Peringatan Pelanggaran Institusional (Tegas, Jelas, Tidak Bising + Getar Haptic Ponsel)
+   * Nada Alarm Peringatan Pelanggaran Volume Tinggi (Diputar Paksa Keras agar Terdengar Pengawas + Getar Haptic)
    */
   public playWarningBuzzer() {
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate([110, 60, 110]);
+        navigator.vibrate([300, 100, 300, 100, 450]);
       }
       this.unlockAudio();
       if (!this.audioCtx) return;
@@ -244,26 +244,52 @@ class CBTSecurityAudio {
 
       const now = this.audioCtx.currentTime;
 
-      // Dua nada peringatan institusional (A5 -> E5) gelombang triangle yang tegas namun bersih
+      // Gunakan DynamicsCompressor agar volume maksimal (gain 1.0) terdengar sangat nyaring & jelas tanpa distorsi pecah
+      const masterGain = this.audioCtx.createGain();
+      masterGain.gain.setValueAtTime(1.0, now);
+
+      const compressor = this.audioCtx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-6, now);
+      compressor.knee.setValueAtTime(12, now);
+      compressor.ratio.setValueAtTime(12, now);
+      compressor.attack.setValueAtTime(0.003, now);
+      compressor.release.setValueAtTime(0.15, now);
+
+      masterGain.connect(compressor);
+      compressor.connect(this.audioCtx.destination);
+
+      // 3 siklus sirine peringatan tegas & nyaring (frekuensi tinggi 980Hz - 1480Hz) agar langsung terdengar pengawas ruangan
       [
-        { offset: 0, freqStart: 880, freqEnd: 659.25 },
-        { offset: 0.2, freqStart: 783.99, freqEnd: 523.25 },
-      ].forEach(({ offset, freqStart, freqEnd }) => {
-        const osc = this.audioCtx!.createOscillator();
+        { offset: 0, freqStart: 1320, freqEnd: 980, dur: 0.28 },
+        { offset: 0.34, freqStart: 1480, freqEnd: 1046.5, dur: 0.28 },
+        { offset: 0.68, freqStart: 1320, freqEnd: 880, dur: 0.36 },
+      ].forEach(({ offset, freqStart, freqEnd, dur }) => {
+        const oscMain = this.audioCtx!.createOscillator();
+        const oscSub = this.audioCtx!.createOscillator();
         const gain = this.audioCtx!.createGain();
 
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freqStart, now + offset);
-        osc.frequency.exponentialRampToValueAtTime(freqEnd, now + offset + 0.16);
+        oscMain.type = 'sawtooth';
+        oscSub.type = 'square';
 
-        gain.gain.setValueAtTime(0.32, now + offset);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.17);
+        oscMain.frequency.setValueAtTime(freqStart, now + offset);
+        oscMain.frequency.linearRampToValueAtTime(freqEnd, now + offset + dur);
 
-        osc.connect(gain);
-        gain.connect(this.audioCtx!.destination);
+        oscSub.frequency.setValueAtTime(freqStart * 0.5, now + offset);
+        oscSub.frequency.linearRampToValueAtTime(freqEnd * 0.5, now + offset + dur);
 
-        osc.start(now + offset);
-        osc.stop(now + offset + 0.18);
+        gain.gain.setValueAtTime(0.01, now + offset);
+        gain.gain.linearRampToValueAtTime(1.0, now + offset + 0.02);
+        gain.gain.setValueAtTime(1.0, now + offset + dur - 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + offset + dur);
+
+        oscMain.connect(gain);
+        oscSub.connect(gain);
+        gain.connect(masterGain);
+
+        oscMain.start(now + offset);
+        oscSub.start(now + offset);
+        oscMain.stop(now + offset + dur + 0.02);
+        oscSub.stop(now + offset + dur + 0.02);
       });
     } catch (e) {
       console.warn('Audio buzzer warning error:', e);
@@ -387,13 +413,13 @@ class CBTSecurityAudio {
   }
 
   /**
-   * Peringatan Lengkap Pelanggaran (Nada Peringatan + Pesan Suara Institusional)
+   * Peringatan Lengkap Pelanggaran (Nada Alarm Volume Tinggi + Pesan Suara Institusional)
    */
   public triggerFullWarning(pesanVoice?: string) {
     this.playWarningBuzzer();
     setTimeout(() => {
       this.speakWarning(pesanVoice);
-    }, 380);
+    }, 1050);
   }
 }
 
@@ -522,7 +548,10 @@ export function isEditableExamInput(el: EventTarget | Element | null): boolean {
 /**
  * Mencegah tombol kombinasi keyboard berbahaya selama ujian (Windows & macOS Command key & Bluetooth Keyboard)
  */
-export function setupExamKeyboardLockdown(onViolation?: (keyCombo: string) => void) {
+export function setupExamKeyboardLockdown(
+  onViolation?: (keyCombo: string) => void,
+  onRefreshSoal?: () => void
+) {
   if (typeof window === 'undefined') return () => {};
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -550,14 +579,24 @@ export function setupExamKeyboardLockdown(onViolation?: (keyCombo: string) => vo
       return;
     }
 
-    // 1. F12 (Inspect Element), F11 (Fullscreen override), F5 (Reload), Escape
+    // 0b. Izinkan F5 dan Ctrl/Cmd+R KHUSUS untuk me-refresh soal di dalam ujian TANPA dianggap pelanggaran!
+    if (e.key === 'F5' || ((isCtrl || isCmd) && e.key.toLowerCase() === 'r')) {
+      if (onRefreshSoal) {
+        e.preventDefault();
+        e.stopPropagation();
+        onRefreshSoal();
+        return false;
+      }
+      // Jika tidak ada handler khusus, izinkan refresh browser secara normal tanpa mencatat pelanggaran
+      return;
+    }
+
+    // 1. F12 (Inspect Element), F11 (Fullscreen override), Escape
     if (
       e.key === 'F12' ||
       e.key === 'F11' ||
-      e.key === 'F5' ||
       e.key === 'Escape' ||
-      e.code === 'Escape' ||
-      ((isCtrl || isCmd) && e.key.toLowerCase() === 'r')
+      e.code === 'Escape'
     ) {
       // Jika sedang membuka modal internal (zoom gambar, daftar soal, konfirmasi selesai), Escape menutup modal tanpa sanksi
       if (

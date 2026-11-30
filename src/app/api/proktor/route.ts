@@ -497,7 +497,7 @@ export async function POST(request: NextRequest) {
       });
       return NextResponse.json({
         success: true,
-        message: `Berhasil mereset status login untuk ${res.count} peserta yang sedang aktif agar dapat login kembali.`,
+        message: `Reset Login Massal berhasil untuk ${res.count} siswa. Siswa sekarang dapat masuk (login) kembali di perangkatnya tanpa menghapus jawaban yang sudah tersimpan.`,
       });
     }
 
@@ -582,7 +582,7 @@ export async function POST(request: NextRequest) {
       });
       return NextResponse.json({
         success: true,
-        message: `Kunci ujian "${pu.siswa.name}" berhasil dibuka dan toleransi pelanggaran telah dipulihkan.`,
+        message: `Kunci ujian "${pu.siswa.name}" berhasil dibuka dan catatan pelanggaran sudah direset ke 0/5. Siswa dapat langsung melanjutkan ujian.`,
       });
     }
 

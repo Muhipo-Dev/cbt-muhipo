@@ -26,6 +26,9 @@ import {
   ZoomIn,
   ZoomOut,
   RotateCcw,
+  Contrast,
+  RefreshCw,
+  WifiOff,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -137,7 +140,13 @@ export default function LembarUjianPage({
   const [isSEB, setIsSEB] = useState(false);
   const [isKeyboardTyping, setIsKeyboardTyping] = useState(false);
   const [wasExitedForKeyboard, setWasExitedForKeyboard] = useState(false);
+  const [highContrast, setHighContrast] = useState(false);
+  const [isRefreshingSoal, setIsRefreshingSoal] = useState(false);
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
   const lastMatchingInteractRef = useRef<number>(0);
+  const isRefreshingSoalRef = useRef<boolean>(false);
+  const offlineReconnectGraceUntilRef = useRef<number>(0);
 
   // Kiosk 2-Finger Pinch-to-Zoom ("Cubit Layar") State — memastikan cubit layar & zoom tetap berfungsi 100%
   // meskipun Chromium Fullscreen API mengunci visualViewport.scale bawaan browser di mode layar penuh!
@@ -554,16 +563,34 @@ export default function LembarUjianPage({
       }
     };
 
+    const handleOffline = () => {
+      setIsOffline(true);
+      setSyncStatus('offline_saved');
+    };
+
+    const handleOnline = () => {
+      setIsOffline(false);
+      // Beri masa tenggang 15 detik saat peserta menghubungkan ulang jaringan agar tidak dianggap pelanggaran
+      offlineReconnectGraceUntilRef.current = Date.now() + 15000;
+      attemptAutoSync();
+      syncServerClockAndStatus();
+    };
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOffline(true);
+      setSyncStatus('offline_saved');
+    }
+
     const syncInterval = setInterval(attemptAutoSync, 8000);
     const heartbeatInterval = setInterval(syncServerClockAndStatus, 30000);
-    window.addEventListener('online', attemptAutoSync);
-    window.addEventListener('online', syncServerClockAndStatus);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
 
     return () => {
       clearInterval(syncInterval);
       clearInterval(heartbeatInterval);
-      window.removeEventListener('online', attemptAutoSync);
-      window.removeEventListener('online', syncServerClockAndStatus);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
     };
   }, [ujianId, loading, router]);
 
@@ -1004,6 +1031,86 @@ export default function LembarUjianPage({
   // Saat browser berada di Fullscreen API (Chrome Android / Tablet / Desktop), Chromium mematikan zoom bawaan visualViewport.
   // Listener ini memastikan gesture cubit 2 jari ("cubit layar") tetap memperbesar/memperkecil soal & opsi (100% - 300%)
   // tanpa mengganggu scroll 1 jari maupun ketukan tombol touchscreen!
+  // Sinkronisasi Mode Kontras Tinggi Opt-In Khusus Navbar Ujian (TIDAK dipaksakan otomatis di Windows 7/10 Chrome)
+  useEffect(() => {
+    try {
+      const savedHc = localStorage.getItem('cbt-exam-high-contrast') === 'true';
+      setHighContrast(savedHc);
+      if (savedHc) {
+        document.documentElement.classList.add('cbt-high-contrast');
+      } else {
+        document.documentElement.classList.remove('cbt-high-contrast');
+      }
+    } catch {}
+    return () => {
+      document.documentElement.classList.remove('cbt-high-contrast');
+    };
+  }, []);
+
+  const toggleHighContrast = useCallback(() => {
+    setHighContrast((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('cbt-exam-high-contrast', String(next));
+      } catch {}
+      if (next) {
+        document.documentElement.classList.add('cbt-high-contrast');
+      } else {
+        document.documentElement.classList.remove('cbt-high-contrast');
+      }
+      return next;
+    });
+  }, []);
+
+  // Fungsi Refresh Soal Aman (Bebas Pelanggaran & Bebas Pemblokiran, bisa dipicu via tombol Refresh atau F5 / Ctrl+R)
+  const handleRefreshSoal = useCallback(async () => {
+    if (isRefreshingSoalRef.current || isSubmittedRef.current) return;
+    isRefreshingSoalRef.current = true;
+    setIsRefreshingSoal(true);
+    setRefreshNotice(null);
+
+    try {
+      // 1. Kirim dulu semua jawaban tertunda di cache perangkat ke server
+      await syncPendingAnswersToServer(ujianId, sisaDetikRef.current).catch(() => {});
+
+      // 2. Ambil ulang data soal & sisa waktu terbaru dari server tanpa keluar dari halaman ujian
+      const t0 = Date.now();
+      const res = await fetch(`/api/siswa/ujian/${ujianId}/mulai`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const t1 = Date.now();
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.data?.soalList?.length) {
+          const nextDetik = Math.max(0, Number(data.data.ujian?.sisaWaktuDetik) || sisaDetikRef.current);
+          const rttHalfMs = Math.min(2000, Math.floor((t1 - t0) / 2));
+          deadlineLocalMsRef.current = Date.now() + Math.max(0, nextDetik * 1000 - rttHalfMs);
+          setSisaDetik(nextDetik);
+          setSoalList(data.data.soalList);
+          setSyncStatus('saved');
+          setIsOffline(false);
+          setRefreshNotice('Soal & jawaban berhasil dimuat ulang.');
+        }
+      } else {
+        setRefreshNotice('Soal diperbarui dari cache perangkat (sedang offline).');
+      }
+    } catch {
+      setSyncStatus('offline_saved');
+      setIsOffline(true);
+      setRefreshNotice('Koneksi terputus. Soal ditampilkan dari cache perangkat.');
+    } finally {
+      setIsRefreshingSoal(false);
+      setTimeout(() => {
+        isRefreshingSoalRef.current = false;
+      }, 1500);
+      setTimeout(() => {
+        setRefreshNotice(null);
+      }, 3500);
+    }
+  }, [ujianId]);
+
   useEffect(() => {
     document.documentElement.classList.add('cbt-exam-active');
     document.body.classList.add('cbt-exam-active');
@@ -1020,21 +1127,23 @@ export default function LembarUjianPage({
     const getTouchDistance = (t1: Touch, t2: Touch) =>
       Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 
+    // 1 jari = scroll & geser alami (native browser touch-action: pan-x pan-y)
+    // 2 jari = pinch-to-zoom (berfungsi optimal baik di mode Fullscreen maupun non-Fullscreen!)
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length >= 2) {
         isMultiTouchPinchingRef.current = true;
-        // Jika sedang Fullscreen API (di mana native visualViewport zoom dikunci oleh browser), aktifkan Kiosk Pinch-Zoom
-        if (isCurrentlyFullscreen()) {
-          pinchStartDistRef.current = getTouchDistance(e.touches[0], e.touches[1]);
-          pinchStartScaleRef.current = examZoomScaleRef.current;
-        }
+        pinchStartDistRef.current = getTouchDistance(e.touches[0], e.touches[1]);
+        pinchStartScaleRef.current = examZoomScaleRef.current;
+      } else {
+        isMultiTouchPinchingRef.current = false;
+        pinchStartDistRef.current = null;
       }
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length >= 2 && pinchStartDistRef.current && isCurrentlyFullscreen()) {
-        // Cegah gesture browser lain hanya saat 2 jari sedang mencubit di mode Fullscreen API;
-        // sentuhan 1 jari (scroll vertikal/horizontal & tap jawaban) tetap 100% native!
+      if (e.touches.length >= 2 && pinchStartDistRef.current) {
+        // Cegah gesture lain hanya saat 2 jari mencubit layar untuk zoom;
+        // sentuhan 1 jari tetap 100% native untuk scroll & geser!
         if (e.cancelable) e.preventDefault();
         const currentDist = getTouchDistance(e.touches[0], e.touches[1]);
         if (pinchStartDistRef.current > 10) {
@@ -1103,6 +1212,16 @@ export default function LembarUjianPage({
       voiceWarning: string
     ) => {
       if (isSubmittedRef.current) return;
+      // Pengecualian 1: Sedang melakukan Refresh Soal aman (tombol Refresh / F5) -> BUKAN pelanggaran
+      if (isRefreshingSoalRef.current) return;
+      // Pengecualian 2: Sedang terputus dari koneksi server atau dalam masa tenggang 15 detik menghubungkan kembali -> BUKAN pelanggaran
+      if (
+        (typeof navigator !== 'undefined' && !navigator.onLine) ||
+        (offlineReconnectGraceUntilRef.current && Date.now() < offlineReconnectGraceUntilRef.current)
+      ) {
+        return;
+      }
+      // Pengecualian 3: Masa adaptasi 5 detik setelah masuk mode layar penuh
       if (securityUnlockedAtRef.current && Date.now() - securityUnlockedAtRef.current < 5000) {
         return;
       }
@@ -1154,24 +1273,35 @@ export default function LembarUjianPage({
 
     enforceExambroKioskSecurity();
 
-    // BeforeUnload Trap
+    // BeforeUnload Trap (kecualikan saat sedang refresh soal atau offline reconnect)
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (isSubmittedRef.current) return;
+      if (
+        isSubmittedRef.current ||
+        isRefreshingSoalRef.current ||
+        (typeof navigator !== 'undefined' && !navigator.onLine)
+      ) {
+        return;
+      }
       const warningText =
-        'Sesi ujian sedang berlangsung. Meninggalkan atau memuat ulang halaman ini akan tercatat sebagai pelanggaran tata tertib ujian.';
+        'Sesi ujian sedang berlangsung. Pastikan jawaban sudah tersimpan sebelum meninggalkan halaman.';
       e.preventDefault();
       e.returnValue = warningText;
       return warningText;
     };
 
-    // Keyboard lockdown
-    const cleanupKeyboard = setupExamKeyboardLockdown((reason) => {
-      dispatchAreaViolation(
-        'KEYBOARD_SHORTCUT_VIOLATION',
-        reason,
-        'Perhatian. Penggunaan pintasan papan ketik tersebut dibatasi selama pelaksanaan ujian.'
-      );
-    });
+    // Keyboard lockdown (izinkan F5 & Ctrl/Cmd+R khusus untuk refresh soal tanpa pelanggaran)
+    const cleanupKeyboard = setupExamKeyboardLockdown(
+      (reason) => {
+        dispatchAreaViolation(
+          'KEYBOARD_SHORTCUT_VIOLATION',
+          reason,
+          'Perhatian. Penggunaan pintasan papan ketik tersebut dibatasi selama pelaksanaan ujian.'
+        );
+      },
+      () => {
+        handleRefreshSoal();
+      }
+    );
 
     // 1. Visibility Change Listener (Tab Switch / Home Button / App Switcher di Chrome Android & Safari iOS)
     const handleVisibilityChange = () => {
@@ -2082,6 +2212,36 @@ export default function LembarUjianPage({
 
             <ThemeToggle size="sm" />
 
+            {/* Tombol Aksesibilitas Kontras Tinggi (Opt-in khusus Navbar Ujian, tidak dipaksakan di Win 7/10 Chrome) */}
+            <button
+              type="button"
+              onClick={toggleHighContrast}
+              aria-pressed={highContrast}
+              aria-label={highContrast ? 'Matikan Mode Kontras Tinggi' : 'Aktifkan Mode Kontras Tinggi'}
+              title={highContrast ? 'Mode Kontras Tinggi Aktif (Klik untuk normal)' : 'Aktifkan Mode Kontras Tinggi untuk kenyamanan membaca'}
+              className={`min-h-[38px] min-w-[38px] px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95 touch-manipulation ${
+                highContrast
+                  ? 'bg-amber-400 border-amber-500 text-slate-950 shadow-xs'
+                  : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <Contrast className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden xl:inline">{highContrast ? 'Kontras Aktif' : 'Kontras'}</span>
+            </button>
+
+            {/* Tombol Refresh Soal Aman (Hanya memuat ulang soal tanpa mendeteksi pelanggaran) */}
+            <button
+              type="button"
+              onClick={handleRefreshSoal}
+              disabled={isRefreshingSoal}
+              aria-label="Muat ulang soal (bebas pelanggaran)"
+              title="Refresh Soal (F5) — Muat ulang soal & sinkronisasi jawaban tanpa pelanggaran"
+              className="min-h-[38px] min-w-[38px] px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95 disabled:opacity-60 touch-manipulation"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isRefreshingSoal ? 'animate-spin text-blue-600 dark:text-blue-400' : ''}`} aria-hidden="true" />
+              <span className="hidden xl:inline">{isRefreshingSoal ? 'Memuat...' : 'Refresh'}</span>
+            </button>
+
             {ttsSupported && (
               <button
                 type="button"
@@ -2114,19 +2274,110 @@ export default function LembarUjianPage({
                 {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => setShowNavGrid(!showNavGrid)}
-              className="min-h-[38px] flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white text-xs font-semibold transition cursor-pointer shrink-0 active:scale-95 touch-manipulation"
-            >
-              <Grid className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Daftar Soal ({totalTerjawab}/{soalList.length})</span>
-              <span className="sm:hidden font-mono text-[11px]">{totalTerjawab}/{soalList.length}</span>
-            </button>
           </div>
         </div>
       </header>
+
+      {/* Toolbar Navigasi Soal di Bagian Atas (Tepat di Bawah Navbar: Sebelumnya, Ragu-Ragu, Daftar Soal, Selanjutnya/Selesai) */}
+      <nav
+        aria-label="Navigasi Nomor Soal"
+        className="cbt-exam-topbar sticky top-[57px] z-30 w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 lg:px-6 py-2 shadow-2xs"
+      >
+        <div className="max-w-5xl mx-auto grid grid-cols-4 items-center gap-1.5 sm:gap-2.5">
+          <button
+            type="button"
+            disabled={currentIndex === 0}
+            onClick={() => navigateToQuestion(currentIndex - 1)}
+            className="min-h-[44px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 transition cursor-pointer border border-slate-200 dark:border-slate-700 active:scale-[0.98] touch-manipulation"
+          >
+            <ChevronLeft className="w-4 h-4 shrink-0" />
+            <span className="truncate">Sebelumnya</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={currentJawaban.raguRagu}
+            onClick={handleToggleRagu}
+            className={`min-h-[44px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer border active:scale-[0.98] touch-manipulation ${
+              currentJawaban.raguRagu
+                ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
+                : 'bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700'
+            }`}
+          >
+            <BookmarkCheck className="w-4 h-4 shrink-0" />
+            <span className="truncate">{currentJawaban.raguRagu ? 'Ragu: Ya' : 'Ragu-Ragu'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowNavGrid(!showNavGrid)}
+            className="min-h-[44px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-lg bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white text-xs sm:text-sm font-semibold transition cursor-pointer active:scale-[0.98] touch-manipulation"
+          >
+            <Grid className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline truncate">Daftar Soal ({totalTerjawab}/{soalList.length})</span>
+            <span className="sm:hidden font-mono text-xs">{totalTerjawab}/{soalList.length}</span>
+          </button>
+
+          {currentIndex === soalList.length - 1 ? (
+            <button
+              type="button"
+              onClick={() => setShowSubmitModal(true)}
+              className="min-h-[44px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs sm:text-sm font-semibold text-white transition cursor-pointer active:scale-[0.98] touch-manipulation shadow-xs"
+            >
+              <Send className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Selesai</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigateToQuestion(currentIndex + 1)}
+              className="min-h-[44px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs sm:text-sm font-semibold text-white transition cursor-pointer active:scale-[0.98] touch-manipulation shadow-xs"
+            >
+              <span className="truncate">Selanjutnya</span>
+              <ChevronRight className="w-4 h-4 shrink-0" />
+            </button>
+          )}
+        </div>
+      </nav>
+
+      {/* Banner Status Koneksi Offline (Pengecualian Pelanggaran & Cache Aman di Perangkat) */}
+      {(isOffline || syncStatus === 'offline_saved') && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="w-full bg-sky-50 dark:bg-sky-950/70 border-b border-sky-200 dark:border-sky-800 px-3 sm:px-5 lg:px-6 py-2 text-sky-900 dark:text-sky-100 text-xs z-20"
+        >
+          <div className="max-w-5xl mx-auto flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <WifiOff className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+              <span className="leading-snug font-medium">
+                Koneksi server terputus. Jawaban Anda tetap tersimpan aman di perangkat ini dan akan dikirim otomatis saat terhubung kembali (tidak tercatat sebagai pelanggaran).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleRefreshSoal}
+              className="min-h-[34px] text-[11px] bg-sky-600 hover:bg-sky-700 px-2.5 py-1 rounded-md text-white font-semibold transition shrink-0 cursor-pointer touch-manipulation"
+            >
+              Hubungkan Ulang
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Notifikasi Singkat Refresh Soal Berhasil */}
+      {refreshNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="w-full bg-emerald-50 dark:bg-emerald-950/60 border-b border-emerald-200 dark:border-emerald-800 px-3 sm:px-5 lg:px-6 py-1.5 text-emerald-800 dark:text-emerald-200 text-xs z-20"
+        >
+          <div className="max-w-5xl mx-auto flex items-center gap-2 font-medium">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>{refreshNotice}</span>
+          </div>
+        </div>
+      )}
 
       {/* Masa Adaptasi 5 Detik Banner (Tegas & Bersih Tanpa Gradien Warna-Warni) */}
       {cooldownRemaining > 0 && (
@@ -2142,24 +2393,36 @@ export default function LembarUjianPage({
         </div>
       )}
 
-      {/* Warning Alert Anti-Cheat */}
+      {/* Warning Alert Anti-Cheat (Kontras Tinggi, Jelas & Tegas untuk Siswa & Pengawas) */}
       {cheatWarning && (
         <div
           role="alert"
           aria-live="assertive"
-          className="w-full bg-rose-50 dark:bg-rose-950/80 border-b border-rose-200 dark:border-rose-800 px-3 sm:px-5 lg:px-6 py-2 text-rose-800 dark:text-rose-200 text-xs z-20"
+          className="w-full bg-rose-600 dark:bg-rose-700 border-b-2 border-rose-800 px-3 sm:px-5 lg:px-6 py-2.5 text-white text-xs sm:text-sm z-20 shadow-md"
         >
-          <div className="max-w-5xl mx-auto flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-              <span className="leading-snug font-medium">{cheatWarning}</span>
+          <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-5 h-5 text-white shrink-0" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-extrabold uppercase tracking-wide text-[11px] bg-white text-rose-700 px-2 py-0.5 rounded">
+                    Peringatan Pelanggaran ({violationCount}/5)
+                  </span>
+                  <span className="text-[11px] text-rose-100 font-medium">
+                    Maksimal 5 kali pelanggaran sebelum ujian terkunci otomatis
+                  </span>
+                </div>
+                <p className="leading-snug font-semibold mt-0.5">{cheatWarning}</p>
+              </div>
             </div>
             <button
               type="button"
               onClick={() => setCheatWarning(null)}
-              className="min-h-[32px] text-[11px] bg-rose-600 hover:bg-rose-700 px-2.5 py-1 rounded-md text-white font-semibold transition shrink-0 cursor-pointer touch-manipulation"
+              className="min-h-[38px] text-xs bg-white hover:bg-rose-50 px-3 py-1.5 rounded-lg text-rose-700 font-bold transition shrink-0 cursor-pointer touch-manipulation"
             >
-              Tutup
+              Saya Mengerti
             </button>
           </div>
         </div>
@@ -2169,7 +2432,7 @@ export default function LembarUjianPage({
       <main
         ref={questionStageRef}
         id="cbt-question-zoom-stage"
-        className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-5 lg:px-6 pt-3 sm:pt-5 pb-24 sm:pb-8 flex flex-col justify-between"
+        className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-5 lg:px-6 pt-3 sm:pt-5 pb-8 flex flex-col justify-between"
       >
         {/* Pembungkus Konten Utama agar flex justify-between tetap menjaga panel TTS + kartu soal rapat di atas dan toolbar di bawah */}
         <div className="w-full space-y-3">
@@ -2744,55 +3007,6 @@ export default function LembarUjianPage({
             )}
           </div>
         </div>
-        </div>
-
-        {/* Bottom Navigation Toolbar: Sejajar Presisi Kiri-Kanan dengan Lembar Soal */}
-        <div className="fixed sm:static bottom-0 left-0 right-0 z-30 sm:mt-4 bg-white dark:bg-slate-900 border-t sm:border border-slate-200 dark:border-slate-800 px-3 py-2 sm:p-3 sm:rounded-xl pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          <div className="max-w-5xl mx-auto grid grid-cols-3 items-center gap-2 sm:gap-3">
-            <button
-              type="button"
-              disabled={currentIndex === 0}
-              onClick={() => navigateToQuestion(currentIndex - 1)}
-              className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 transition cursor-pointer border border-slate-200 dark:border-slate-700 active:scale-[0.99] touch-manipulation"
-            >
-              <ChevronLeft className="w-4 h-4 shrink-0" />
-              <span className="truncate">Sebelumnya</span>
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={currentJawaban.raguRagu}
-              onClick={handleToggleRagu}
-              className={`min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer border active:scale-[0.99] touch-manipulation ${
-                currentJawaban.raguRagu
-                  ? 'bg-amber-500 text-white border-amber-600'
-                  : 'bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800'
-              }`}
-            >
-              <BookmarkCheck className="w-4 h-4 shrink-0" />
-              <span className="truncate">{currentJawaban.raguRagu ? 'Ragu: Ya' : 'Ragu-Ragu'}</span>
-            </button>
-
-            {currentIndex === soalList.length - 1 ? (
-              <button
-                type="button"
-                onClick={() => setShowSubmitModal(true)}
-                className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs sm:text-sm font-semibold text-white transition cursor-pointer active:scale-[0.99] touch-manipulation"
-              >
-                <Send className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Selesai</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => navigateToQuestion(currentIndex + 1)}
-                className="min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs sm:text-sm font-semibold text-white transition cursor-pointer active:scale-[0.99] touch-manipulation"
-              >
-                <span className="truncate">Selanjutnya</span>
-                <ChevronRight className="w-4 h-4 shrink-0" />
-              </button>
-            )}
-          </div>
         </div>
       </main>
 

@@ -273,7 +273,7 @@ export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorP
   }
 
   const uploadImageFile = async (file: File) => {
-    const MAX_SIZE_MB = 200
+    const MAX_SIZE_MB = 300
     if (file.size > MAX_SIZE_MB * 1024 * 1024) {
       setUploadError(
         `Ukuran gambar (${(file.size / (1024 * 1024)).toFixed(1)} MB) melebihi batas maksimal ${MAX_SIZE_MB} MB.`
@@ -597,6 +597,26 @@ export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorP
             if (file) {
               e.preventDefault()
               await uploadImageFile(file)
+              return
+            }
+            // Dukung juga paste HTML yang mengandung gambar base64 (misal copy-paste dari Word/Browser/Docs)
+            const htmlData = e.clipboardData?.getData('text/html') || ''
+            const base64Match = htmlData.match(/src=["'](data:image\/([^;]+);base64,([^"']+))["']/i)
+            if (base64Match) {
+              e.preventDefault()
+              try {
+                const mimeExt = base64Match[2].toLowerCase().replace('jpeg', 'jpg')
+                const byteChars = atob(base64Match[3])
+                const byteNumbers = new Array(byteChars.length)
+                for (let i = 0; i < byteChars.length; i++) {
+                  byteNumbers[i] = byteChars.charCodeAt(i)
+                }
+                const blob = new Blob([new Uint8Array(byteNumbers)], { type: `image/${base64Match[2]}` })
+                const pastedFile = new File([blob], `clipboard_${Date.now()}.${mimeExt}`, { type: blob.type })
+                await uploadImageFile(pastedFile)
+              } catch {
+                setUploadError('Gagal memproses gambar dari clipboard. Silakan coba salin ulang gambar.')
+              }
               return
             }
             setTimeout(syncDom, 20)

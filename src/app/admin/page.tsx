@@ -334,6 +334,60 @@ export default function ComprehensiveAdminDashboard() {
         })
         return res.json()
       },
+      // Upload media (gambar/audio/video/dokumen hingga 300 MB) untuk AI Agent (ChatGPT Task / Gemini Task)
+      uploadMedia: async (fileOrDataUri: File | Blob | string, filename?: string) => {
+        const formData = new FormData()
+        let fileToUpload: File
+
+        if (typeof fileOrDataUri === 'string') {
+          if (fileOrDataUri.startsWith('data:')) {
+            const match = fileOrDataUri.match(/^data:([^;]+);base64,([\s\S]+)$/)
+            if (!match) {
+              return { success: false, message: 'Format Data URI base64 tidak valid.' }
+            }
+            const mime = match[1]
+            const ext = mime.split('/')[1]?.replace('jpeg', 'jpg').replace('mpeg', 'mp3') || 'bin'
+            const binStr = atob(match[2])
+            const bytes = new Uint8Array(binStr.length)
+            for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i)
+            fileToUpload = new File([bytes], filename || `ai_media_${Date.now()}.${ext}`, { type: mime })
+          } else {
+            const fetched = await fetch(fileOrDataUri)
+            const blob = await fetched.blob()
+            const mime = blob.type || 'application/octet-stream'
+            const ext = mime.split('/')[1]?.replace('jpeg', 'jpg').replace('mpeg', 'mp3') || 'bin'
+            fileToUpload = new File([blob], filename || `ai_media_${Date.now()}.${ext}`, { type: mime })
+          }
+        } else if (fileOrDataUri instanceof File) {
+          fileToUpload = fileOrDataUri
+        } else {
+          const mime = fileOrDataUri.type || 'application/octet-stream'
+          const ext = mime.split('/')[1]?.replace('jpeg', 'jpg').replace('mpeg', 'mp3') || 'bin'
+          fileToUpload = new File([fileOrDataUri], filename || `ai_media_${Date.now()}.${ext}`, { type: mime })
+        }
+
+        formData.append('file', fileToUpload, fileToUpload.name)
+        const res = await fetch('/api/admin/files', { method: 'POST', body: formData })
+        const json = await res.json().catch(() => ({ success: false, message: 'Respons server tidak valid' }))
+        const uploadedUrl = json?.data?.[0]?.url || json?.url || null
+        let htmlTag = ''
+        if (uploadedUrl) {
+          if (fileToUpload.type.startsWith('image/')) {
+            htmlTag = `<img src="${uploadedUrl}" alt="Gambar Soal" class="cbt-zoomable-media my-2 max-h-72 max-w-full object-contain cursor-zoom-in" />`
+          } else if (fileToUpload.type.startsWith('audio/')) {
+            htmlTag = `<audio controls src="${uploadedUrl}" class="my-2 w-full max-w-md"></audio>`
+          } else if (fileToUpload.type.startsWith('video/')) {
+            htmlTag = `<video controls src="${uploadedUrl}" class="my-2 w-full max-w-lg rounded-lg"></video>`
+          } else {
+            htmlTag = `<a href="${uploadedUrl}" target="_blank" rel="noopener noreferrer">${fileToUpload.name}</a>`
+          }
+        }
+        return { ...json, url: uploadedUrl, htmlTag }
+      },
+      listMedia: async () => {
+        const res = await fetch('/api/admin/files')
+        return res.json()
+      },
     }
   }, [currentUser])
 
