@@ -550,7 +550,7 @@ export function isEditableExamInput(el: EventTarget | Element | null): boolean {
  */
 export function setupExamKeyboardLockdown(
   onViolation?: (keyCombo: string) => void,
-  onRefreshSoal?: () => void
+  onBeforeReload?: () => void
 ) {
   if (typeof window === 'undefined') return () => {};
 
@@ -579,15 +579,15 @@ export function setupExamKeyboardLockdown(
       return;
     }
 
-    // 0b. Izinkan F5 dan Ctrl/Cmd+R KHUSUS untuk me-refresh soal di dalam ujian TANPA dianggap pelanggaran!
-    if (e.key === 'F5' || ((isCtrl || isCmd) && e.key.toLowerCase() === 'r')) {
-      if (onRefreshSoal) {
-        e.preventDefault();
-        e.stopPropagation();
-        onRefreshSoal();
-        return false;
-      }
-      // Jika tidak ada handler khusus, izinkan refresh browser secara normal tanpa mencatat pelanggaran
+    // 0b. Izinkan penuh Full Refresh & Hard Refresh (F5, Ctrl/Shift+F5, Ctrl/Cmd+R, Ctrl/Cmd+Shift+R)
+    //     TANPA diblokir dan TANPA dianggap sebagai pelanggaran!
+    if (
+      e.key === 'F5' ||
+      e.code === 'F5' ||
+      ((isCtrl || isCmd) && (e.key.toLowerCase() === 'r' || e.code === 'KeyR'))
+    ) {
+      onBeforeReload?.();
+      // Biarkan peramban menjalankan full refresh / hard refresh secara alami tanpa preventDefault
       return;
     }
 

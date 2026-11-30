@@ -146,6 +146,8 @@ export default function LembarUjianPage({
   const [isOffline, setIsOffline] = useState(false);
   const lastMatchingInteractRef = useRef<number>(0);
   const isRefreshingSoalRef = useRef<boolean>(false);
+  const isManualReloadingRef = useRef<boolean>(false);
+  const isPageUnloadingRef = useRef<boolean>(false);
   const offlineReconnectGraceUntilRef = useRef<number>(0);
 
   // Kiosk 2-Finger Pinch-to-Zoom ("Cubit Layar") State — memastikan cubit layar & zoom tetap berfungsi 100%
@@ -1212,8 +1214,14 @@ export default function LembarUjianPage({
       voiceWarning: string
     ) => {
       if (isSubmittedRef.current) return;
-      // Pengecualian 1: Sedang melakukan Refresh Soal aman (tombol Refresh / F5) -> BUKAN pelanggaran
-      if (isRefreshingSoalRef.current) return;
+      // Pengecualian 1: Sedang melakukan Refresh Soal, Full Refresh, Hard Refresh, atau Page Unload -> BUKAN pelanggaran
+      if (
+        isRefreshingSoalRef.current ||
+        isManualReloadingRef.current ||
+        isPageUnloadingRef.current
+      ) {
+        return;
+      }
       // Pengecualian 2: Sedang terputus dari koneksi server atau dalam masa tenggang 15 detik menghubungkan kembali -> BUKAN pelanggaran
       if (
         (typeof navigator !== 'undefined' && !navigator.onLine) ||
@@ -1273,23 +1281,21 @@ export default function LembarUjianPage({
 
     enforceExambroKioskSecurity();
 
-    // BeforeUnload Trap (kecualikan saat sedang refresh soal atau offline reconnect)
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (
-        isSubmittedRef.current ||
-        isRefreshingSoalRef.current ||
-        (typeof navigator !== 'undefined' && !navigator.onLine)
-      ) {
-        return;
-      }
-      const warningText =
-        'Sesi ujian sedang berlangsung. Pastikan jawaban sudah tersimpan sebelum meninggalkan halaman.';
-      e.preventDefault();
-      e.returnValue = warningText;
-      return warningText;
+    let reloadResetTimer: NodeJS.Timeout | null = null;
+    let unloadResetTimer: NodeJS.Timeout | null = null;
+
+    // BeforeUnload: tandai sedang unload/reload agar pagehide/visibilitychange/fullscreenchange
+    // saat full refresh / hard refresh (F5, Ctrl+Shift+R, tombol Reload browser / Exambro)
+    // berjalan langsung tanpa popup pemblokir dan TIDAK dicatat sebagai pelanggaran.
+    const handleBeforeUnload = () => {
+      isPageUnloadingRef.current = true;
+      if (unloadResetTimer) clearTimeout(unloadResetTimer);
+      unloadResetTimer = setTimeout(() => {
+        isPageUnloadingRef.current = false;
+      }, 5000);
     };
 
-    // Keyboard lockdown (izinkan F5 & Ctrl/Cmd+R khusus untuk refresh soal tanpa pelanggaran)
+    // Keyboard lockdown (izinkan penuh F5, Ctrl/Shift+F5, Ctrl/Cmd+R, Ctrl/Cmd+Shift+R untuk full/hard refresh tanpa pelanggaran)
     const cleanupKeyboard = setupExamKeyboardLockdown(
       (reason) => {
         dispatchAreaViolation(
@@ -1299,7 +1305,13 @@ export default function LembarUjianPage({
         );
       },
       () => {
-        handleRefreshSoal();
+        isManualReloadingRef.current = true;
+        isPageUnloadingRef.current = true;
+        if (reloadResetTimer) clearTimeout(reloadResetTimer);
+        reloadResetTimer = setTimeout(() => {
+          isManualReloadingRef.current = false;
+          isPageUnloadingRef.current = false;
+        }, 3000);
       }
     );
 
@@ -1360,9 +1372,16 @@ export default function LembarUjianPage({
       cbtWakeLock.requestWakeLock().catch(() => {});
     };
 
-    // 3. Page Hide Listener (Khusus Safari iOS ketika tab ditutup / digeser keluar)
-    const handlePageHide = () => {
-      if (isSubmittedRef.current) return;
+    // 3. Page Hide Listener (Khusus Safari iOS ketika tab digeser ke background/bfcache; abaikan saat full/hard refresh)
+    const handlePageHide = (e: PageTransitionEvent) => {
+      if (
+        isSubmittedRef.current ||
+        isManualReloadingRef.current ||
+        isPageUnloadingRef.current ||
+        !e.persisted
+      ) {
+        return;
+      }
       dispatchAreaViolation(
         'TAB_SWITCH_ALERT',
         'Peserta menutup atau meninggalkan tab pelaksanaan ujian.',
@@ -1510,6 +1529,8 @@ export default function LembarUjianPage({
       if (pendingViolationTimer) clearTimeout(pendingViolationTimer);
       if (blurTimeout) clearTimeout(blurTimeout);
       if (resizeCheckTimer) clearTimeout(resizeCheckTimer);
+      if (reloadResetTimer) clearTimeout(reloadResetTimer);
+      if (unloadResetTimer) clearTimeout(unloadResetTimer);
       cleanupHistoryLock();
       cleanupKeyboard();
       cleanupAntiScreenshot();
@@ -1536,6 +1557,13 @@ export default function LembarUjianPage({
   }, [isSecurityUnlocked, pesertaUjianId, ujianInfo]);
 
   const triggerCheatLog = async (aktivitas: string, detail: string, baseVoiceMsg?: string) => {
+    if (
+      isManualReloadingRef.current ||
+      isPageUnloadingRef.current ||
+      isRefreshingSoalRef.current
+    ) {
+      return;
+    }
     if (securityUnlockedAtRef.current && Date.now() - securityUnlockedAtRef.current < 5000) {
       return;
     }
