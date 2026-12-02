@@ -18,6 +18,9 @@ import {
   AlignJustify,
   List,
   ListOrdered,
+  IndentIncrease,
+  IndentDecrease,
+  Wand2,
   Quote,
   Table as TableIcon,
   Image as ImageIcon,
@@ -46,12 +49,25 @@ import {
 import { MathRenderer } from '@/components/MathRenderer'
 import { convertEquationToKatex } from '@/lib/katexConverter'
 import { parseAIQuestionsFromTextOrJson } from '@/lib/ai-automation'
+import {
+  cleanPastedWordHtml,
+  detectRichPasteSource,
+  extractDynamicFormatMeta,
+  autoFormatSoalHtmlByAI,
+  applySpacingToEditorHtml,
+  type NumberingStyle,
+  type LineSpacingPreset,
+  type ParagraphSpacingPreset,
+} from '@/lib/soal-formatter'
 
 interface ModulSoalViewProps {
+  userRole?: string
   mapelList?: any[]
   bankSoalList?: any[] // Alias kompatibilitas
   modulList?: any[]
   selectedMapelId?: string
+  initialEditSoalId?: string | null
+  onClearInitialEditSoalId?: () => void
   onSelectMapel?: (id: string) => void
   onNavigateToTopik?: () => void
   onNavigateToDaftarSoal?: (id?: string) => void
@@ -60,10 +76,13 @@ interface ModulSoalViewProps {
 }
 
 export function ModulSoalView({
+  userRole,
   mapelList,
   bankSoalList,
   modulList = [],
   selectedMapelId,
+  initialEditSoalId,
+  onClearInitialEditSoalId,
   onSelectMapel,
   onNavigateToTopik,
   onNavigateToDaftarSoal,
@@ -116,6 +135,9 @@ export function ModulSoalView({
   const [tingkatKesulitan, setTingkatKesulitan] = useState('1')
   const [bobot, setBobot] = useState(1.0)
   const [isSourceMode, setIsSourceMode] = useState(false)
+  const [editorLineSpacing, setEditorLineSpacing] = useState<LineSpacingPreset>('1.5')
+  const [editorParagraphSpacing, setEditorParagraphSpacing] = useState<ParagraphSpacingPreset>('0.6rem')
+  const [editorNumberingStyle, setEditorNumberingStyle] = useState<NumberingStyle>('decimal')
 
   // Inline 1-Step Answer Options State (Memudahkan Admin & AI Automation ChatGPT/Gemini Task menyimpan soal + jawaban dalam 1 langkah)
   const defaultInlineOpsi = () => [
@@ -340,6 +362,19 @@ export function ModulSoalView({
     }
   }
 
+  // Auto-load soal ke mode Edit ketika dinavigasi dari Daftar Soal (ModulDaftarView)
+  useEffect(() => {
+    if (!initialEditSoalId || !mapelData?.soalList) return
+    const targetSoal = mapelData.soalList.find((s: any) => s.id === initialEditSoalId)
+    if (targetSoal) {
+      handleEditSoal(targetSoal)
+      if (onClearInitialEditSoalId) {
+        onClearInitialEditSoalId()
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialEditSoalId, mapelData])
+
   // Open Kelola Jawaban Modal
   const handleOpenKelolaJawaban = (soal: any) => {
     setCurrentSoalJawaban(soal)
@@ -530,6 +565,93 @@ export function ModulSoalView({
     if (editorRef.current) {
       setPertanyaan(editorRef.current.innerHTML)
     }
+  }
+
+  // Terapkan gaya penomoran (1,2,3 / a,b,c / A,B,C / i,ii,iii / I,II,III) secara manual dari toolbar
+  const handleApplyNumberingStyle = (style: NumberingStyle) => {
+    setEditorNumberingStyle(style)
+    if (isSourceMode || !editorRef.current) return
+    editorRef.current.focus()
+    const sel = window.getSelection()
+    let targetOl: HTMLOListElement | null = null
+    if (sel && sel.rangeCount > 0) {
+      let node: Node | null = sel.anchorNode
+      while (node && node !== editorRef.current) {
+        if (node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName.toLowerCase() === 'ol') {
+          targetOl = node as HTMLOListElement
+          break
+        }
+        node = node.parentNode
+      }
+    }
+    if (!targetOl) {
+      document.execCommand('insertOrderedList', false)
+      const newSel = window.getSelection()
+      let node: Node | null = newSel?.anchorNode || null
+      while (node && node !== editorRef.current) {
+        if (node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName.toLowerCase() === 'ol') {
+          targetOl = node as HTMLOListElement
+          break
+        }
+        node = node.parentNode
+      }
+    }
+    if (targetOl) {
+      targetOl.style.listStyleType = style
+      targetOl.style.paddingLeft = '1.5rem'
+    } else {
+      editorRef.current.querySelectorAll('ol').forEach((ol) => {
+        ;(ol as HTMLOListElement).style.listStyleType = style
+        ;(ol as HTMLOListElement).style.paddingLeft = '1.5rem'
+      })
+    }
+    setPertanyaan(editorRef.current.innerHTML)
+  }
+
+  // Atur spasi baris manual dari toolbar
+  const handleChangeLineSpacing = (val: LineSpacingPreset) => {
+    setEditorLineSpacing(val)
+    const currentHtml = isSourceMode ? pertanyaan : editorRef.current?.innerHTML || pertanyaan
+    if (!currentHtml.trim()) return
+    const updated = applySpacingToEditorHtml(currentHtml, { lineHeight: val })
+    if (!isSourceMode && editorRef.current) {
+      editorRef.current.innerHTML = updated
+    }
+    setPertanyaan(updated)
+  }
+
+  // Atur jarak paragraf (margin bawah) manual dari toolbar
+  const handleChangeParagraphSpacing = (val: ParagraphSpacingPreset) => {
+    setEditorParagraphSpacing(val)
+    const currentHtml = isSourceMode ? pertanyaan : editorRef.current?.innerHTML || pertanyaan
+    if (!currentHtml.trim()) return
+    const updated = applySpacingToEditorHtml(currentHtml, { paragraphSpacing: val })
+    if (!isSourceMode && editorRef.current) {
+      editorRef.current.innerHTML = updated
+    }
+    setPertanyaan(updated)
+  }
+
+  // AI Auto-Format: rapikan otomatis penomoran, margin, indentasi, & spasi dari paste Word / manual
+  const handleAIAutoFormat = () => {
+    const currentHtml = isSourceMode ? pertanyaan : editorRef.current?.innerHTML || pertanyaan
+    if (!currentHtml.trim()) {
+      showNotification('Editor Kosong', 'Ketik atau tempel teks soal terlebih dahulu sebelum dirapikan otomatis oleh AI.', 'info')
+      return
+    }
+    const result = autoFormatSoalHtmlByAI(currentHtml, {
+      lineHeight: editorLineSpacing,
+      paragraphSpacing: editorParagraphSpacing,
+    })
+    if (!isSourceMode && editorRef.current) {
+      editorRef.current.innerHTML = result.html
+    }
+    setPertanyaan(result.html)
+    showNotification(
+      'AI Auto-Rapikan Selesai',
+      result.summary.join(' • '),
+      'success'
+    )
   }
 
   const insertTextAtCursor = (text: string) => {
@@ -801,6 +923,9 @@ export function ModulSoalView({
 
     try {
       setSaving(true)
+      const existingSoal = editingSoalId
+        ? mapelData?.soalList?.find((s: any) => s.id === editingSoalId)
+        : null
       const res = await fetch('/api/guru/soal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -810,9 +935,9 @@ export function ModulSoalView({
           soalId: editingSoalId || undefined,
           tipeSoal,
           pertanyaan: finalPertanyaan,
-          bobot: 1.0,
+          bobot: Number(bobot) || 1.0,
           mediaAudio: mediaAudio || null,
-          mediaGambar: null,
+          mediaGambar: existingSoal?.mediaGambar ?? null,
           opsiJawaban: payloadOpsiJawaban,
           kunciJawabanTeks:
             tipeSoal === 'ISIAN' || tipeSoal === 'ESAI' ? inlineKunciTeks.trim() || null : undefined,
@@ -1186,6 +1311,15 @@ export function ModulSoalView({
                 Sedang Mengedit Soal
               </span>
             )}
+            {editingSoalId && onNavigateToDaftarSoal && (
+              <button
+                type="button"
+                onClick={() => onNavigateToDaftarSoal(activeMapelId)}
+                className="px-2.5 py-1 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/15 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold transition cursor-pointer touch-manipulation"
+              >
+                Kembali ke Daftar Soal
+              </button>
+            )}
           </div>
         </div>
 
@@ -1312,30 +1446,106 @@ export function ModulSoalView({
 
                 <div className="w-[1px] h-5 bg-slate-300 dark:bg-slate-600 mx-0.5" />
 
-                {/* Lists & Quotes */}
+                {/* Lists, Numbering, Margin/Indent & Quotes */}
                 <button
                   type="button"
-                  onClick={() => execEditorCommand('insertOrderedList')}
+                  onClick={() => handleApplyNumberingStyle(editorNumberingStyle)}
                   className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                  style={{ touchAction: 'manipulation' }}
                   title="Daftar Bernomor"
                 >
                   <ListOrdered className="w-3.5 h-3.5" />
                 </button>
+                <select
+                  aria-label="Gaya Penomoran"
+                  data-ai-field="numbering-style"
+                  value={editorNumberingStyle}
+                  onChange={(e) => handleApplyNumberingStyle(e.target.value as NumberingStyle)}
+                  className="h-7 px-1.5 rounded text-[11px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+                  title="Atur Format Penomoran (1,2,3 / a,b,c / Romawi)"
+                >
+                  <option value="decimal">1, 2, 3</option>
+                  <option value="lower-alpha">a, b, c</option>
+                  <option value="upper-alpha">A, B, C</option>
+                  <option value="lower-roman">i, ii, iii</option>
+                  <option value="upper-roman">I, II, III</option>
+                </select>
                 <button
                   type="button"
                   onClick={() => execEditorCommand('insertUnorderedList')}
                   className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
-                  title="Daftar Simbol"
+                  style={{ touchAction: 'manipulation' }}
+                  title="Daftar Simbol (Bullet)"
                 >
                   <List className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
+                  onClick={() => execEditorCommand('outdent')}
+                  className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                  style={{ touchAction: 'manipulation' }}
+                  title="Kurangi Margin / Indent Kiri"
+                >
+                  <IndentDecrease className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => execEditorCommand('indent')}
+                  className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                  style={{ touchAction: 'manipulation' }}
+                  title="Tambah Margin / Indent Kiri"
+                >
+                  <IndentIncrease className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => execEditorCommand('formatBlock', '<blockquote>')}
                   className="p-1.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                  style={{ touchAction: 'manipulation' }}
                   title="Kutipan (Quote)"
                 >
                   <Quote className="w-3.5 h-3.5" />
+                </button>
+
+                <div className="w-[1px] h-5 bg-slate-300 dark:bg-slate-600 mx-0.5" />
+
+                {/* Manual Line & Paragraph Spacing + AI Auto-Rapikan */}
+                <select
+                  aria-label="Spasi Baris"
+                  data-ai-field="line-spacing"
+                  value={editorLineSpacing}
+                  onChange={(e) => handleChangeLineSpacing(e.target.value as LineSpacingPreset)}
+                  className="h-7 px-1.5 rounded text-[11px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+                  title="Atur Spasi Baris (Line Spacing)"
+                >
+                  <option value="1.15">Spasi 1.15</option>
+                  <option value="1.5">Spasi 1.5</option>
+                  <option value="1.75">Spasi 1.75</option>
+                  <option value="2">Spasi 2.0</option>
+                </select>
+                <select
+                  aria-label="Margin Paragraf"
+                  data-ai-field="paragraph-spacing"
+                  value={editorParagraphSpacing}
+                  onChange={(e) => handleChangeParagraphSpacing(e.target.value as ParagraphSpacingPreset)}
+                  className="h-7 px-1.5 rounded text-[11px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+                  title="Atur Jarak Margin Antar Paragraf"
+                >
+                  <option value="0.25rem">Margin Rapat</option>
+                  <option value="0.6rem">Margin Normal</option>
+                  <option value="1rem">Margin Lega</option>
+                </select>
+                <button
+                  id="btn-ai-auto-format"
+                  data-ai-action="ai-auto-format-soal"
+                  type="button"
+                  onClick={handleAIAutoFormat}
+                  className="px-2 py-1 rounded bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white text-xs font-bold flex items-center gap-1 border border-violet-700 cursor-pointer shadow-xs transition active:scale-95"
+                  style={{ touchAction: 'manipulation' }}
+                  title="AI Auto-Rapikan: Bersihkan format MS Word, rapikan penomoran, margin & spasi otomatis"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  <span>AI Rapikan</span>
                 </button>
 
                 <div className="w-[1px] h-5 bg-slate-300 dark:bg-slate-600 mx-0.5" />
@@ -1553,7 +1763,7 @@ export function ModulSoalView({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => insertTextAtCursor('<div class="font-arabic dir-rtl" style="font-size: 1.3em; line-height: 2;">كَتَبَ النَّصَّ هُنَا</div>')}
+                        onClick={() => insertTextAtCursor('<div dir="rtl" class="font-arabic dir-rtl" style="direction: rtl; text-align: right; font-size: 1.3em; line-height: 2;">كَتَبَ النَّصَّ هُنَا</div>')}
                         className="text-[10px] px-2 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer font-medium"
                       >
                         + Sisipkan Blok Teks RTL Arab
@@ -1686,37 +1896,40 @@ export function ModulSoalView({
                     else if (key === '\\') run('removeFormat')
                   }}
                   onPaste={async (e) => {
+                    // Izinkan copy-paste segala format (Windows & Apple macOS) untuk ADMIN & SUPERADMIN
+                    const normalizedRole = (userRole || '').toUpperCase().trim()
+                    const canPasteAllFormats =
+                      !normalizedRole ||
+                      normalizedRole === 'ADMIN' ||
+                      normalizedRole === 'SUPERADMIN' ||
+                      normalizedRole === 'SUPER_ADMIN'
+                    if (!canPasteAllFormats) {
+                      e.preventDefault()
+                      showNotification(
+                        'Copy-Paste Dibatasi',
+                        'Fitur copy-paste segala format soal (Windows/macOS/Rich Text/Media) hanya diizinkan untuk pengguna Admin / Superadmin.',
+                        'warning'
+                      )
+                      return
+                    }
+
+                    const htmlData = e.clipboardData?.getData('text/html') || ''
+                    const plainText = e.clipboardData?.getData('text/plain') || ''
                     const items = Array.from(e.clipboardData?.items || [])
                     const imageItem = items.find((item) => item.type.startsWith('image/'))
                     const files = Array.from(e.clipboardData?.files || [])
                     const imageFileFromList = files.find((f) => f.type.startsWith('image/'))
-                    let file: File | null = imageItem?.getAsFile() || imageFileFromList || null
+                    const pureImageFile: File | null =
+                      !plainText.trim() && !htmlData.replace(/<[^>]+>/g, '').trim()
+                        ? imageItem?.getAsFile() || imageFileFromList || null
+                        : null
 
-                    // Dukung juga paste HTML yang mengandung gambar base64 (copy-paste dari Word/Docs/Browser)
-                    if (!file) {
-                      const htmlData = e.clipboardData?.getData('text/html') || ''
-                      const base64Match = htmlData.match(/src=["'](data:image\/([^;]+);base64,([^"']+))["']/i)
-                      if (base64Match) {
-                        try {
-                          const mimeExt = base64Match[2].toLowerCase().replace('jpeg', 'jpg')
-                          const byteChars = atob(base64Match[3])
-                          const byteNumbers = new Array(byteChars.length)
-                          for (let i = 0; i < byteChars.length; i++) {
-                            byteNumbers[i] = byteChars.charCodeAt(i)
-                          }
-                          const blob = new Blob([new Uint8Array(byteNumbers)], { type: `image/${base64Match[2]}` })
-                          file = new File([blob], `clipboard_${Date.now()}.${mimeExt}`, { type: blob.type })
-                        } catch {
-                          file = null
-                        }
-                      }
-                    }
-
-                    if (file) {
+                    // 1. Jika clipboard murni berisi gambar/screenshot (Windows/macOS), langsung unggah & sisipkan
+                    if (pureImageFile) {
                       e.preventDefault()
                       try {
                         const formData = new FormData()
-                        formData.append('file', file, file.name || `clipboard_${Date.now()}.png`)
+                        formData.append('file', pureImageFile, pureImageFile.name || `clipboard_${Date.now()}.png`)
                         const res = await fetch('/api/admin/files', { method: 'POST', body: formData })
                         const data = await res.json()
                         const uploadedUrl = data?.data?.[0]?.url || data?.url
@@ -1733,13 +1946,83 @@ export function ModulSoalView({
                       }
                       return
                     }
+
+                    // 2. Auto-clean copy-paste segala format teks/HTML/campuran teks+gambar (Windows MS Word, Apple macOS Pages/Notes/Safari/Word, Google Docs, Web)
+                    if (htmlData || plainText) {
+                      e.preventDefault()
+                      let processedHtml = htmlData
+
+                      // Jika HTML mengandung gambar base64 (campuran teks + gambar dari Word/Pages/Browser), unggah semua gambar ke /api/admin/files
+                      const base64Regex = /src=["'](data:image\/([^;]+);base64,([^"']+))["']/gi
+                      const base64Matches = Array.from(processedHtml.matchAll(base64Regex))
+                      if (base64Matches.length > 0) {
+                        for (let idx = 0; idx < base64Matches.length; idx++) {
+                          const match = base64Matches[idx]
+                          const fullDataUri = match[1]
+                          const mimeSubtype = match[2]
+                          const base64Payload = match[3]
+                          try {
+                            const mimeExt = mimeSubtype.toLowerCase().replace('jpeg', 'jpg')
+                            const byteChars = atob(base64Payload)
+                            const byteNumbers = new Array(byteChars.length)
+                            for (let i = 0; i < byteChars.length; i++) {
+                              byteNumbers[i] = byteChars.charCodeAt(i)
+                            }
+                            const blob = new Blob([new Uint8Array(byteNumbers)], { type: `image/${mimeSubtype}` })
+                            const uploadFile = new File([blob], `clipboard_${Date.now()}_${idx}.${mimeExt}`, { type: blob.type })
+                            const formData = new FormData()
+                            formData.append('file', uploadFile, uploadFile.name)
+                            const res = await fetch('/api/admin/files', { method: 'POST', body: formData })
+                            const data = await res.json()
+                            const uploadedUrl = data?.data?.[0]?.url || data?.url
+                            if (res.ok && uploadedUrl) {
+                              processedHtml = processedHtml.replace(fullDataUri, uploadedUrl)
+                            }
+                          } catch {
+                            // Biarkan fallback jika 1 gambar gagal dikonversi
+                          }
+                        }
+                      }
+
+                      const pasteSource = detectRichPasteSource(processedHtml)
+                      const isOfficeOrMac =
+                        pasteSource === 'windows-word' ||
+                        pasteSource === 'apple-macos' ||
+                        pasteSource === 'google-docs'
+                      const cleanedHtml = cleanPastedWordHtml(processedHtml, plainText)
+                      insertTextAtCursor(cleanedHtml)
+
+                      // Sinkronisasi dinamis kontrol toolbar (penomoran & spasi baris) mengikuti format sumber yang ditempel
+                      const dynamicMeta = extractDynamicFormatMeta(cleanedHtml)
+                      if (dynamicMeta.numberingStyle) {
+                        setEditorNumberingStyle(dynamicMeta.numberingStyle)
+                      }
+                      if (dynamicMeta.lineSpacing) {
+                        setEditorLineSpacing(dynamicMeta.lineSpacing)
+                      }
+
+                      if (isOfficeOrMac) {
+                        const sourceLabel =
+                          pasteSource === 'apple-macos'
+                            ? 'Apple macOS (Pages/Notes/Safari/Word)'
+                            : pasteSource === 'google-docs'
+                              ? 'Google Docs'
+                              : 'Microsoft Word (Windows)'
+                        showNotification(
+                          'Format Sumber Disesuaikan Dinamis',
+                          `Struktur penomoran, indentasi, dan spasi dari ${sourceLabel} telah disesuaikan secara dinamis & rapi.`,
+                          'success'
+                        )
+                      }
+                      return
+                    }
                     setTimeout(() => {
                       if (editorRef.current) {
                         setPertanyaan(editorRef.current.innerHTML)
                       }
                     }, 20)
                   }}
-                  className="w-full min-h-[160px] p-3 text-base sm:text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-white/20 rounded-b-none focus:outline-none focus:border-blue-500 overflow-y-auto leading-relaxed"
+                  className="cbt-soal-fidelity w-full min-h-[160px] p-3 text-base sm:text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-white/20 rounded-b-none focus:outline-none focus:border-blue-500 overflow-y-auto leading-relaxed"
                   style={{ minHeight: '160px' }}
                 />
               )}

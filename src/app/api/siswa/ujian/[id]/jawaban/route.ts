@@ -200,8 +200,11 @@ export async function POST(
       serverTimestampMs: now.getTime(),
       message: 'Jawaban tersimpan',
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Save jawaban error:', error);
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    return NextResponse.json(
+      { success: false, message: 'Gagal menyimpan jawaban ke server. Jawaban tetap aman di cache lokal dan akan disinkronisasi ulang.' },
+      { status: 500 }
+    );
   }
 }

@@ -8,18 +8,12 @@ import {
   Trash2,
   RefreshCw,
   Plus,
-  Save,
-  X,
   Volume2,
   FileSpreadsheet,
-  BookOpen,
-  Info,
-  HelpCircle,
-  ExternalLink,
   Download,
+  ArrowRight,
 } from 'lucide-react'
 import { MathRenderer } from '@/components/MathRenderer'
-import { RichSoalEditor } from '@/components/RichSoalEditor'
 
 interface ModulDaftarViewProps {
   mapelList: any[]
@@ -28,7 +22,7 @@ interface ModulDaftarViewProps {
   selectedMapelId?: string
   onSelectMapel?: (id: string) => void
   onNavigateToTopik?: () => void
-  onNavigateToEditor?: (id?: string) => void
+  onNavigateToEditor?: (id?: string, soalId?: string) => void
   onNavigateToImport?: () => void
   onRefresh: () => void
   showNotification: (title: string, message: string, type?: any) => void
@@ -83,21 +77,6 @@ export function ModulDaftarView({
   const [entriesPerPage, setEntriesPerPage] = useState(10)
   const [currentPage, setCurrentPage] = useState(1)
 
-  // Edit Soal Modal
-  const [modalEditSoalOpen, setModalEditSoalOpen] = useState(false)
-  const [editingSoal, setEditingSoal] = useState<any | null>(null)
-  const [editPertanyaan, setEditPertanyaan] = useState('')
-  const [editTipeSoal, setEditTipeSoal] = useState('PG')
-  const [editBobot, setEditBobot] = useState(1.0)
-  const [savingSoal, setSavingSoal] = useState(false)
-
-  // Edit Jawaban Modal
-  const [modalEditJawabanOpen, setModalEditJawabanOpen] = useState(false)
-  const [selectedSoalForJawaban, setSelectedSoalForJawaban] = useState<any | null>(null)
-  const [opsiList, setOpsiList] = useState<{ id?: string; label: string; konten: string; isBenar: boolean }[]>([])
-  const [kunciJawabanTeks, setKunciJawabanTeks] = useState('')
-  const [savingJawaban, setSavingJawaban] = useState(false)
-
   // Sync initialSelectedMapelId if changed
   useEffect(() => {
     if (initialSelectedMapelId && initialSelectedMapelId !== selectedMapelId) {
@@ -148,143 +127,43 @@ export function ModulDaftarView({
     ? `${currentTopic.nama} [${totalSoalCount}]`
     : ''
 
-  // Open Edit Soal Modal
-  const handleOpenEditSoal = (soal: any) => {
-    setEditingSoal(soal)
-    setEditPertanyaan(soal.pertanyaan || '')
-    setEditTipeSoal(soal.tipeSoal || 'PG')
-    setEditBobot(soal.bobot || 1.0)
-    setModalEditSoalOpen(true)
-  }
-
-  // Save Edit Soal
-  const handleSaveEditSoal = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!editingSoal) return
-    try {
-      setSavingSoal(true)
-      const res = await fetch('/api/guru/soal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'SAVE_SOAL',
-          mataPelajaranId: selectedMapelId,
-          soalId: editingSoal.id,
-          nomorUrut: editingSoal.nomorUrut,
-          tipeSoal: editTipeSoal,
-          pertanyaan: editPertanyaan,
-          bobot: 1.0,
-          mediaAudio: editingSoal.mediaAudio,
-          mediaGambar: editingSoal.mediaGambar,
-          kunciJawabanTeks: editingSoal.kunciJawabanTeks,
-          matchingData: editingSoal.matchingData,
-          opsiJawaban: editingSoal.opsiJawaban,
-        }),
-      })
-      const json = await res.json()
-      if (json.success) {
-        showNotification('Berhasil', 'Butir soal berhasil diperbarui!', 'success')
-        setModalEditSoalOpen(false)
-        fetchMapelDetail(selectedMapelId)
-      } else {
-        showNotification('Gagal', json.message || 'Gagal memperbarui soal', 'error')
-      }
-    } catch (err: any) {
-      showNotification('Error', 'Gagal update: ' + err.message, 'error')
-    } finally {
-      setSavingSoal(false)
+  // Buka editor Input Soal penuh (sama persis dengan ModulSoalView) dalam mode Edit
+  const handleEditInFullEditor = (soal: any) => {
+    if (onNavigateToEditor) {
+      onNavigateToEditor(selectedMapelId, soal.id)
     }
   }
 
   // Delete Single Soal
   const handleDeleteSoal = (soalId: string) => {
-    if (!showConfirm) return
-    showConfirm(
-      'Hapus Butir Soal?',
-      'Apakah Anda yakin ingin menghapus butir soal ini?',
-      async () => {
-        try {
-          const res = await fetch('/api/guru/soal', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'DELETE_SOAL', soalId }),
-          })
-          const json = await res.json()
-          if (json.success) {
-            showNotification('Berhasil', 'Butir soal berhasil dihapus', 'success')
-            fetchMapelDetail(selectedMapelId)
-            onRefresh()
-          } else {
-            showNotification('Gagal', json.message || 'Gagal menghapus butir soal', 'error')
-          }
-        } catch (err: any) {
-          showNotification('Error', 'Gagal: ' + err.message, 'error')
+    const doDelete = async () => {
+      try {
+        const res = await fetch('/api/guru/soal', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'DELETE_SOAL', soalId, mataPelajaranId: selectedMapelId }),
+        })
+        const json = await res.json()
+        if (json.success) {
+          showNotification('Berhasil', 'Butir soal berhasil dihapus', 'success')
+          fetchMapelDetail(selectedMapelId)
+          onRefresh()
+        } else {
+          showNotification('Gagal', json.message || 'Gagal menghapus butir soal', 'error')
         }
+      } catch (err: any) {
+        showNotification('Error', 'Gagal: ' + err.message, 'error')
       }
-    )
-  }
-
-  // Open Edit Jawaban Modal
-  const handleOpenEditJawaban = (soal: any) => {
-    setSelectedSoalForJawaban(soal)
-    setKunciJawabanTeks(soal.kunciJawabanTeks || '')
-
-    if (soal.opsiJawaban && soal.opsiJawaban.length > 0) {
-      setOpsiList(
-        soal.opsiJawaban.map((o: any) => ({
-          id: o.id,
-          label: o.label,
-          konten: o.konten || '',
-          isBenar: Boolean(o.isBenar),
-        }))
-      )
-    } else {
-      setOpsiList([
-        { label: 'A', konten: '', isBenar: true },
-        { label: 'B', konten: '', isBenar: false },
-        { label: 'C', konten: '', isBenar: false },
-        { label: 'D', konten: '', isBenar: false },
-        { label: 'E', konten: '', isBenar: false },
-      ])
     }
-    setModalEditJawabanOpen(true)
-  }
 
-  // Save Edit Jawaban
-  const handleSaveEditJawaban = async () => {
-    if (!selectedSoalForJawaban) return
-    try {
-      setSavingJawaban(true)
-      const res = await fetch('/api/guru/soal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'SAVE_SOAL',
-          mataPelajaranId: selectedMapelId,
-          soalId: selectedSoalForJawaban.id,
-          nomorUrut: selectedSoalForJawaban.nomorUrut,
-          tipeSoal: selectedSoalForJawaban.tipeSoal,
-          pertanyaan: selectedSoalForJawaban.pertanyaan,
-          bobot: selectedSoalForJawaban.bobot,
-          mediaAudio: selectedSoalForJawaban.mediaAudio,
-          mediaGambar: selectedSoalForJawaban.mediaGambar,
-          kunciJawabanTeks: kunciJawabanTeks,
-          matchingData: selectedSoalForJawaban.matchingData,
-          opsiJawaban: opsiList,
-        }),
-      })
-      const json = await res.json()
-      if (json.success) {
-        showNotification('Berhasil', 'Pilihan jawaban berhasil disimpan!', 'success')
-        setModalEditJawabanOpen(false)
-        fetchMapelDetail(selectedMapelId)
-      } else {
-        showNotification('Gagal', json.message || 'Gagal menyimpan jawaban', 'error')
-      }
-    } catch (err: any) {
-      showNotification('Error', 'Gagal menyimpan jawaban: ' + err.message, 'error')
-    } finally {
-      setSavingJawaban(false)
+    if (showConfirm) {
+      showConfirm(
+        'Hapus Butir Soal?',
+        'Apakah Anda yakin ingin menghapus butir soal ini beserta kunci jawabannya?',
+        doDelete
+      )
+    } else if (confirm('Apakah Anda yakin ingin menghapus butir soal ini?')) {
+      doDelete()
     }
   }
 
@@ -329,6 +208,8 @@ export function ModulDaftarView({
         return 'Esai / Uraian'
       case 'BENAR_SALAH':
         return 'Benar / Salah'
+      case 'BENAR_SALAH_KOMPLEKS':
+        return 'Benar / Salah Kompleks'
       case 'MENJODOHKAN':
         return 'Menjodohkan'
       default:
@@ -340,7 +221,14 @@ export function ModulDaftarView({
   const allSoal = [...(mapelData?.soalList || [])].sort((a: any, b: any) => (a.nomorUrut || 0) - (b.nomorUrut || 0))
   const filteredSoal = allSoal.filter((s: any) => {
     const matchesType = filterTipeSoal === 'SEMUA' || s.tipeSoal === filterTipeSoal
-    const matchesSearch = searchQuery ? (s.pertanyaan ? s.pertanyaan.toLowerCase().includes(searchQuery.toLowerCase()) : false) : true
+    if (!searchQuery.trim()) return matchesType
+    const q = searchQuery.toLowerCase().trim()
+    const plainPertanyaan = String(s.pertanyaan || '').replace(/<[^>]+>/g, ' ').toLowerCase()
+    const opsiText = Array.isArray(s.opsiJawaban)
+      ? s.opsiJawaban.map((o: any) => String(o.konten || '').replace(/<[^>]+>/g, ' ')).join(' ').toLowerCase()
+      : ''
+    const kunciText = String(s.kunciJawabanTeks || '').toLowerCase()
+    const matchesSearch = plainPertanyaan.includes(q) || opsiText.includes(q) || kunciText.includes(q)
     return matchesType && matchesSearch
   })
   const totalPages = Math.max(1, Math.ceil(filteredSoal.length / entriesPerPage))
@@ -517,6 +405,7 @@ export function ModulDaftarView({
                   <option value="PG">Pilihan Ganda ({allSoal.filter((s: any) => s.tipeSoal === 'PG').length})</option>
                   <option value="PG_KOMPLEKS">PG Kompleks ({allSoal.filter((s: any) => s.tipeSoal === 'PG_KOMPLEKS').length})</option>
                   <option value="BENAR_SALAH">Benar / Salah ({allSoal.filter((s: any) => s.tipeSoal === 'BENAR_SALAH').length})</option>
+                  <option value="BENAR_SALAH_KOMPLEKS">Benar / Salah Kompleks ({allSoal.filter((s: any) => s.tipeSoal === 'BENAR_SALAH_KOMPLEKS').length})</option>
                   <option value="MENJODOHKAN">Menjodohkan ({allSoal.filter((s: any) => s.tipeSoal === 'MENJODOHKAN').length})</option>
                   <option value="ISIAN">Isian Singkat ({allSoal.filter((s: any) => s.tipeSoal === 'ISIAN').length})</option>
                   <option value="ESAI">Essay / Uraian ({allSoal.filter((s: any) => s.tipeSoal === 'ESAI').length})</option>
@@ -544,7 +433,7 @@ export function ModulDaftarView({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-100/90 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold border-b border-slate-200 dark:border-white/10">
-                  <th className="py-2.5 px-3 w-12 text-center">No. ⇅</th>
+                  <th className="py-2.5 px-3 w-12 text-center">No. â‡…</th>
                   <th className="py-2.5 px-3 w-32">Tipe Soal</th>
                   <th className="py-2.5 px-3">Soal</th>
                 </tr>
@@ -617,8 +506,8 @@ export function ModulDaftarView({
                             <div className="flex items-center gap-2 shrink-0 pt-0.5">
                               <button
                                 type="button"
-                                onClick={() => handleOpenEditSoal(soal)}
-                                className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-medium cursor-pointer"
+                                onClick={() => handleEditInFullEditor(soal)}
+                                className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-medium cursor-pointer touch-manipulation"
                               >
                                 <Edit className="w-3 h-3" />
                                 <span>Edit Soal</span>
@@ -627,7 +516,7 @@ export function ModulDaftarView({
                                 type="button"
                                 onClick={() => handleDeleteSoal(soal.id)}
                                 title="Hapus Soal"
-                                className="text-xs text-rose-500 hover:text-rose-700 p-1 cursor-pointer"
+                                className="text-xs text-rose-500 hover:text-rose-700 p-1 cursor-pointer touch-manipulation"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -635,7 +524,7 @@ export function ModulDaftarView({
                           </div>
 
                           {/* Options / Answers List */}
-                          {['PG', 'PG_KOMPLEKS', 'BENAR_SALAH'].includes(soal.tipeSoal) && opsi.length > 0 && (
+                          {['PG', 'PG_KOMPLEKS', 'BENAR_SALAH', 'BENAR_SALAH_KOMPLEKS'].includes(soal.tipeSoal) && opsi.length > 0 && (
                             <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-white/5">
                               {opsi.map((o: any, oIdx: number) => (
                                 <div
@@ -660,8 +549,8 @@ export function ModulDaftarView({
 
                                   <button
                                     type="button"
-                                    onClick={() => handleOpenEditJawaban(soal)}
-                                    className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-medium shrink-0 cursor-pointer"
+                                    onClick={() => handleEditInFullEditor(soal)}
+                                    className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-medium shrink-0 cursor-pointer touch-manipulation"
                                   >
                                     <Edit className="w-2.5 h-2.5" />
                                     <span>Edit Jawaban</span>
@@ -670,6 +559,56 @@ export function ModulDaftarView({
                               ))}
                             </div>
                           )}
+
+                          {/* Menjodohkan Pairs */}
+                          {soal.tipeSoal === 'MENJODOHKAN' && (() => {
+                            let pairs: { left: string; right: string }[] = []
+                            try {
+                              if (soal.matchingData) {
+                                pairs = typeof soal.matchingData === 'string' ? JSON.parse(soal.matchingData) : soal.matchingData
+                              }
+                            } catch {
+                              pairs = []
+                            }
+                            return (
+                              <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-white/5 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-slate-600 dark:text-slate-400">
+                                    Pasangan Menjodohkan ({Array.isArray(pairs) ? pairs.length : 0}):
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditInFullEditor(soal)}
+                                    className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-medium shrink-0 cursor-pointer touch-manipulation"
+                                  >
+                                    <Edit className="w-2.5 h-2.5" />
+                                    <span>Edit Jawaban</span>
+                                  </button>
+                                </div>
+                                {Array.isArray(pairs) && pairs.length > 0 ? (
+                                  <div className="space-y-1">
+                                    {pairs.map((p, pIdx) => (
+                                      <div
+                                        key={pIdx}
+                                        className="flex flex-wrap items-center gap-2 p-1.5 rounded bg-slate-50 dark:bg-slate-800/50 text-slate-700 dark:text-slate-300"
+                                      >
+                                        <span className="font-mono text-slate-400">{pIdx + 1}.</span>
+                                        <div className="flex-1 min-w-[120px]">
+                                          <MathRenderer content={p.left || ''} />
+                                        </div>
+                                        <ArrowRight className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                                        <div className="flex-1 min-w-[120px]">
+                                          <MathRenderer content={p.right || ''} />
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <p className="text-slate-400 italic">(Pasangan belum diatur)</p>
+                                )}
+                              </div>
+                            )
+                          })()}
 
                           {/* Isian / Esai Key */}
                           {['ISIAN', 'ESAI'].includes(soal.tipeSoal) && (
@@ -684,8 +623,8 @@ export function ModulDaftarView({
                               </div>
                               <button
                                 type="button"
-                                onClick={() => handleOpenEditJawaban(soal)}
-                                className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-medium shrink-0 cursor-pointer"
+                                onClick={() => handleEditInFullEditor(soal)}
+                                className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-medium shrink-0 cursor-pointer touch-manipulation"
                               >
                                 <Edit className="w-2.5 h-2.5" />
                                 <span>Edit Jawaban</span>
@@ -745,215 +684,6 @@ export function ModulDaftarView({
           </div>
         </div>
       </div>
-
-      {/* 4. MODAL EDIT SOAL */}
-      {modalEditSoalOpen && editingSoal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/10 rounded-md shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-3.5 bg-[#337ab7] text-white flex items-center justify-between shrink-0">
-              <h3 className="text-sm font-bold">Edit Butir Soal #{editingSoal.nomorUrut || 1}</h3>
-              <button
-                type="button"
-                onClick={() => setModalEditSoalOpen(false)}
-                className="text-white/80 hover:text-white p-1.5 rounded touch-manipulation cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveEditSoal} className="p-5 space-y-4 overflow-y-auto overscroll-contain flex-1">
-              <div className="grid grid-cols-1 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Tipe Soal
-                  </label>
-                  <select
-                    value={editTipeSoal}
-                    onChange={(e) => setEditTipeSoal(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded bg-white dark:bg-slate-950 border border-slate-300 dark:border-white/20 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
-                  >
-                    <option value="PG">Pilihan Ganda</option>
-                    <option value="PG_KOMPLEKS">Pilihan Ganda Kompleks</option>
-                    <option value="ISIAN">Isian Singkat</option>
-                    <option value="ESAI">Esai / Uraian</option>
-                    <option value="BENAR_SALAH">Benar / Salah</option>
-                    <option value="MENJODOHKAN">Menjodohkan</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Teks Pertanyaan Soal (Bold, Italic, Underline, Gambar, Arab &amp; KaTeX $...$)
-                </label>
-                <RichSoalEditor
-                  value={editPertanyaan}
-                  onChange={setEditPertanyaan}
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setModalEditSoalOpen(false)}
-                  className="px-4 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingSoal}
-                  className="px-5 py-1.5 rounded bg-[#337ab7] hover:bg-[#286090] text-white text-xs font-semibold shadow-xs disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{savingSoal ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* 5. MODAL EDIT PILIHAN JAWABAN */}
-      {modalEditJawabanOpen && selectedSoalForJawaban && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/10 rounded-md shadow-2xl max-w-2xl w-full overflow-hidden">
-            <div className="px-5 py-3.5 bg-[#337ab7] text-white flex items-center justify-between">
-              <h3 className="text-sm font-bold">
-                Kelola Opsi & Kunci Jawaban Soal #{selectedSoalForJawaban.nomorUrut || 1}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalEditJawabanOpen(false)}
-                className="text-white/80 hover:text-white p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4">
-              {['PG', 'PG_KOMPLEKS', 'BENAR_SALAH'].includes(selectedSoalForJawaban.tipeSoal) ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      Daftar Pilihan Jawaban ({opsiList.length})
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextLabel = String.fromCharCode(65 + opsiList.length)
-                        setOpsiList([...opsiList, { label: nextLabel, konten: '', isBenar: false }])
-                      }}
-                      className="text-xs text-blue-600 dark:text-blue-400 font-bold hover:underline flex items-center gap-1 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Tambah Opsi</span>
-                    </button>
-                  </div>
-
-                  <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
-                    {opsiList.map((op, idx) => (
-                      <div
-                        key={idx}
-                        className={`p-3 rounded-lg border transition ${
-                          op.isBenar
-                            ? 'bg-emerald-50/70 border-emerald-300 dark:bg-emerald-950/20 dark:border-emerald-800'
-                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-white/10'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-3 mb-2">
-                          <div className="flex items-center gap-2">
-                            <span className="w-6 h-6 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center">
-                              {op.label || String.fromCharCode(65 + idx)}
-                            </span>
-                            <label className="inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer">
-                              <input
-                                type={selectedSoalForJawaban.tipeSoal === 'PG' ? 'radio' : 'checkbox'}
-                                name="kunciJawabanGroup"
-                                checked={op.isBenar}
-                                onChange={(e) => {
-                                  if (selectedSoalForJawaban.tipeSoal === 'PG') {
-                                    setOpsiList(
-                                      opsiList.map((item, i) => ({
-                                        ...item,
-                                        isBenar: i === idx,
-                                      }))
-                                    )
-                                  } else {
-                                    const updated = [...opsiList]
-                                    updated[idx].isBenar = e.target.checked
-                                    setOpsiList(updated)
-                                  }
-                                }}
-                                className="w-4 h-4 text-emerald-600 focus:ring-emerald-500 rounded border-slate-300"
-                              />
-                              <span className={op.isBenar ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-400'}>
-                                {op.isBenar ? 'Kunci Jawaban Benar' : 'Bukan Kunci'}
-                              </span>
-                            </label>
-                          </div>
-
-                          {opsiList.length > 2 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpsiList(opsiList.filter((_, i) => i !== idx))
-                              }}
-                              className="text-slate-400 hover:text-rose-500 p-1"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-
-                        <RichSoalEditor
-                          value={op.konten}
-                          onChange={(val) => {
-                            const updated = [...opsiList]
-                            updated[idx].konten = val
-                            setOpsiList(updated)
-                          }}
-                          placeholder={`Teks, gambar, tabel, Arab, atau rumus KaTeX opsi ${op.label}...`}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                    Kunci Jawaban Teks / Kata Kunci Penilaian
-                  </label>
-                  <RichSoalEditor
-                    value={kunciJawabanTeks}
-                    onChange={setKunciJawabanTeks}
-                    placeholder="Masukkan jawaban yang benar atau kata kunci..."
-                  />
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setModalEditJawabanOpen(false)}
-                  className="px-4 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveEditJawaban}
-                  disabled={savingJawaban}
-                  className="px-5 py-1.5 rounded bg-[#337ab7] hover:bg-[#286090] text-white text-xs font-semibold shadow-xs disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{savingJawaban ? 'Menyimpan...' : 'Simpan Kunci Jawaban'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

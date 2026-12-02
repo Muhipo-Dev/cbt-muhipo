@@ -31,7 +31,7 @@ export function PesertaImportView({
   const [parsedRows, setParsedRows] = useState<any[]>([])
   const [fileName, setFileName] = useState('')
   const [importing, setImporting] = useState(false)
-  const [mergeMode, setMergeMode] = useState<'REPLACE_MERGE' | 'SKIP_DUPLICATE'>('REPLACE_MERGE')
+  const [mergeMode, setMergeMode] = useState<'REPLACE_MERGE' | 'UPDATE_PASSWORD_ONLY' | 'SKIP_DUPLICATE'>('REPLACE_MERGE')
 
   // Set username yang sudah terdaftar di database untuk lookup cepat
   const existingUsernameSet = useMemo(() => {
@@ -171,10 +171,13 @@ export function PesertaImportView({
     // Hapus zero-width control chars
     str = str.replace(/[\u200B-\u200D]/g, '')
     
-    // Jangan trim password jika itu karakter rahasia, tapi trim spasi eksternal
-    if (!options?.isPassword) {
-      str = str.trim()
+    // Untuk password, hanya trim spasi terluar tanpa mengubah karakter simbol/petik di dalam password
+    if (options?.isPassword) {
+      const trimmedPwd = str.trim()
+      return trimmedPwd || (options?.fallback || '')
     }
+
+    str = str.trim()
 
     if (options?.isUsername) {
       // Pada Excel, kolom angka sering diawali tanda petik satu seperti '20261001 atau '00123 agar terbaca teks.
@@ -232,24 +235,22 @@ export function PesertaImportView({
             }
           }
 
-          const rawPwd = row[2] !== undefined ? row[2] : '123456'
-          const password = cleanImportString(rawPwd, { isPassword: true, fallback: '123456' })
-          const nama = cleanImportString(row[3], { fallback: 'Peserta ' + i })
-          const kelas = cleanImportString(row[4], { fallback: 'X' })
-          const group = cleanImportString(row[5] || row[4], { fallback: 'Umum' })
+          const rawPwd = row[2] !== undefined && row[2] !== null ? row[2] : ''
+          const password = cleanImportString(rawPwd, { isPassword: true })
+          const nama = cleanImportString(row[3])
+          const kelas = cleanImportString(row[4])
+          const group = cleanImportString(row[5] || row[4])
 
           // Tetap masukkan semua data peserta meski memiliki karakter/simbol petik (') atau tanda baca
+          // Biarkan field kosong tetap kosong agar mode Merge/Replace tidak menimpa data lama di DB dengan nilai default
           if (username) {
             items.push({
               username,
               password,
               name: nama,
               nomorPeserta: username,
-              kelas: kelas || group,
-              group: group || kelas,
-              ruang: 'Ruang 1',
-              sesi: 1,
-              gender: 'L',
+              kelas,
+              group,
             })
           }
         }
@@ -348,9 +349,9 @@ export function PesertaImportView({
             <span>Pengaturan Duplikasi Pengguna (Duplicate Handling Mode):</span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
             <label
-              className={`p-3 rounded-xl border flex items-start gap-2.5 cursor-pointer transition text-xs ${
+              className={`p-3 rounded-xl border flex items-start gap-2.5 cursor-pointer transition text-xs touch-manipulation ${
                 mergeMode === 'REPLACE_MERGE'
                   ? 'bg-blue-50/80 dark:bg-blue-950/40 border-blue-500/60 text-blue-900 dark:text-blue-100 font-bold shadow-2xs'
                   : 'bg-white dark:bg-slate-900 border-slate-200/70 dark:border-white/5 text-slate-700 dark:text-slate-400 hover:bg-slate-100/50'
@@ -366,16 +367,41 @@ export function PesertaImportView({
               />
               <div className="space-y-0.5">
                 <span className="block font-bold">
-                  🔄 Timpa & Ambil Data Terbaru (Merge & Replace) - Rekomendasi
+                  🔄 Merge & Replace (Smart) - Rekomendasi
                 </span>
                 <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 block leading-tight">
-                  Jika username peserta sudah terdaftar di database atau berulang dalam file, sistem otomatis memperbarui profil (nama, kelas, password, group) dengan data terbaru.
+                  Perbarui hanya kolom yang diisi di Excel (nama, kelas, password, group) tanpa menghapus ruang, sesi, gender, atau riwayat ujian lama.
                 </span>
               </div>
             </label>
 
             <label
-              className={`p-3 rounded-xl border flex items-start gap-2.5 cursor-pointer transition text-xs ${
+              className={`p-3 rounded-xl border flex items-start gap-2.5 cursor-pointer transition text-xs touch-manipulation ${
+                mergeMode === 'UPDATE_PASSWORD_ONLY'
+                  ? 'bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-500/60 text-emerald-900 dark:text-emerald-100 font-bold shadow-2xs'
+                  : 'bg-white dark:bg-slate-900 border-slate-200/70 dark:border-white/5 text-slate-700 dark:text-slate-400 hover:bg-slate-100/50'
+              }`}
+            >
+              <input
+                type="radio"
+                name="mergeMode"
+                value="UPDATE_PASSWORD_ONLY"
+                checked={mergeMode === 'UPDATE_PASSWORD_ONLY'}
+                onChange={() => setMergeMode('UPDATE_PASSWORD_ONLY')}
+                className="mt-0.5 text-emerald-600 focus:ring-emerald-500"
+              />
+              <div className="space-y-0.5">
+                <span className="block font-bold">
+                  🔑 Khusus Ganti Password Peserta Lama
+                </span>
+                <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 block leading-tight">
+                  Hanya mengganti password peserta yang sudah terdaftar berdasarkan Username. Nama, kelas, group, ruang, sesi & riwayat ujian 100% utuh.
+                </span>
+              </div>
+            </label>
+
+            <label
+              className={`p-3 rounded-xl border flex items-start gap-2.5 cursor-pointer transition text-xs touch-manipulation ${
                 mergeMode === 'SKIP_DUPLICATE'
                   ? 'bg-amber-50/80 dark:bg-amber-950/40 border-amber-500/60 text-amber-900 dark:text-amber-100 font-bold shadow-2xs'
                   : 'bg-white dark:bg-slate-900 border-slate-200/70 dark:border-white/5 text-slate-700 dark:text-slate-400 hover:bg-slate-100/50'

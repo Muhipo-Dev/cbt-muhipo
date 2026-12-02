@@ -1,5 +1,6 @@
 import React from 'react';
 import katex from 'katex';
+import { attachOfflineImageFallback } from '@/lib/cbt-image-cache';
 
 interface MathRendererProps {
   content: string;
@@ -339,12 +340,26 @@ function normalizeRadicalNotations(chunk: string): string {
  * serta media embed (gambar, audio, video, dan YouTube iframe).
  */
 export const MathRenderer: React.FC<MathRendererProps> = React.memo(({ content, className = '' }) => {
-  const { hasArabic, hasJavanese, renderedHtml } = React.useMemo(() => {
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const { hasArabic, hasJavanese, isPredominantlyArabic, rootDir, renderedHtml } = React.useMemo(() => {
     if (!content) {
-      return { hasArabic: false, hasJavanese: false, renderedHtml: '' };
+      return {
+        hasArabic: false,
+        hasJavanese: false,
+        isPredominantlyArabic: false,
+        rootDir: 'auto' as 'rtl' | 'auto',
+        renderedHtml: '',
+      };
     }
     const arabic = ARABIC_REGEX.test(content);
     const javanese = JAVANESE_REGEX.test(content);
+    // Deteksi apakah konten dominan Bahasa Arab / RTL agar tidak dipecah menjadi <bdi> terpisah yang membalik urutan kalimat
+    const plainTextOnly = content.replace(/<[^>]+>/g, ' ').replace(/&[a-z0-9#]+;/gi, ' ').trim();
+    const arabicCharCount = (plainTextOnly.match(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/g) || []).length;
+    const latinCharCount = (plainTextOnly.match(/[A-Za-z]/g) || []).length;
+    const isPredominantlyArabic = arabic && arabicCharCount >= latinCharCount && arabicCharCount > 0;
+    const hasExplicitLtr = /\bdir\s*=\s*["']?ltr["']?/i.test(content) || /direction\s*:\s*ltr/i.test(content);
+    const rootDir: 'rtl' | 'auto' = isPredominantlyArabic && !hasExplicitLtr ? 'rtl' : 'auto';
     const renderContentWithMathAndMedia = (text: string) => {
     // 0. Dukung delimiter LaTeX \( ... \) dan \[ ... \] menjadi $...$ dan $$...$$
     let processed = text
@@ -353,7 +368,7 @@ export const MathRenderer: React.FC<MathRendererProps> = React.memo(({ content, 
 
     // Normalisasi simbol akar & entitas HTML di luar tag HTML (mencakup di luar maupun di dalam $...$)
     processed = preprocessOutsideHtmlTags(processed, (chunk) => {
-      let c = normalizeRadicalNotations(chunk);
+      const c = normalizeRadicalNotations(chunk);
 
       // Format pecahan biasa yang berdampingan dengan akar di luar $: 1/4 \sqrt{14} -> $\frac{1}{4}\sqrt{14}$
       const segs = c.split(/(\$\$[\s\S]*?\$\$|\$[^\$\n]+?\$)/g);
@@ -456,7 +471,7 @@ export const MathRenderer: React.FC<MathRendererProps> = React.memo(({ content, 
                 tagName === 'script' ||
                 tagName === 'style' ||
                 tagName === 'bdi' ||
-                /font-arabic|font-javanese/.test(tok);
+                /font-arabic|font-javanese|dir-rtl|\bdir\s*=\s*["']?rtl["']?|direction\s*:\s*rtl|text-align\s*:\s*right/i.test(tok);
               if (isSkipTag) {
                 skipTagStack.push(tagName);
                 skipDepth = skipTagStack.length;
@@ -471,7 +486,9 @@ export const MathRenderer: React.FC<MathRendererProps> = React.memo(({ content, 
               `<span class="font-javanese-inline">$1</span>`
             );
           }
-          if (ARABIC_REGEX.test(chunk)) {
+          // Hanya bungkus potongan Arab inline dengan <bdi> jika kontainer BUKAN blok Arab/RTL penuh,
+          // agar kalimat Arab utuh tidak terpotong dan tidak terbalik urutannya!
+          if (!isPredominantlyArabic && ARABIC_REGEX.test(chunk)) {
             chunk = chunk.replace(
               /([\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF][\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\s\u060C\u061B\u061F\u0640\u0660-\u0669\u06F0-\u06F9]*[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\u0660-\u0669\u06F0-\u06F9]|[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF])/g,
               `<bdi class="font-arabic-inline" dir="rtl">$1</bdi>`
@@ -493,22 +510,29 @@ export const MathRenderer: React.FC<MathRendererProps> = React.memo(({ content, 
     return {
       hasArabic: arabic,
       hasJavanese: javanese,
+      isPredominantlyArabic,
+      rootDir,
       renderedHtml: renderContentWithMathAndMedia(content),
     };
   }, [content]);
+
+  React.useEffect(() => {
+    return attachOfflineImageFallback(containerRef.current);
+  }, [renderedHtml]);
 
   if (!content) return null;
 
   // Tentukan class penyesuaian untuk Arab / Aksara Jawa jika terdapat aksara
   const extraClasses = [
-    hasArabic ? 'font-arabic-support' : '',
+    isPredominantlyArabic ? 'font-arabic' : hasArabic ? 'font-arabic-support' : '',
     hasJavanese ? 'font-javanese-support' : '',
   ].filter(Boolean).join(' ');
 
   return (
     <div
-      dir="auto"
-      className={`prose max-w-none text-slate-800 dark:text-slate-100 leading-relaxed font-sans ${extraClasses} ${className}`}
+      ref={containerRef}
+      dir={rootDir}
+      className={`cbt-soal-fidelity prose max-w-none text-slate-800 dark:text-slate-100 leading-relaxed font-sans ${extraClasses} ${className}`}
       dangerouslySetInnerHTML={{ __html: renderedHtml }}
     />
   );

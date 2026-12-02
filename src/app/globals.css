@@ -113,32 +113,32 @@
 }
 
 .dark {
-  --background: #020617;
-  --foreground: #ffffff;
+  --background: #070b14;
+  --foreground: #f8fafc;
   --card: #0f172a;
-  --card-foreground: #ffffff;
-  --popover: #0f172a;
-  --popover-foreground: #ffffff;
+  --card-foreground: #f8fafc;
+  --popover: #111c33;
+  --popover-foreground: #f8fafc;
   --primary: #3b82f6;
   --primary-foreground: #ffffff;
   --secondary: #1e293b;
-  --secondary-foreground: #ffffff;
+  --secondary-foreground: #f8fafc;
   --muted: #1e293b;
   --muted-foreground: #cbd5e1;
-  --accent: #1e293b;
+  --accent: #253349;
   --accent-foreground: #ffffff;
   --destructive: #f43f5e;
-  --border: #334155;
-  --input: #334155;
-  --ring: #3b82f6;
-  --sidebar: #0b0f19;
-  --sidebar-foreground: #ffffff;
+  --border: #3b4c66;
+  --input: #475569;
+  --ring: #60a5fa;
+  --sidebar: #0b1120;
+  --sidebar-foreground: #f8fafc;
   --sidebar-primary: #3b82f6;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #1e293b;
   --sidebar-accent-foreground: #ffffff;
   --sidebar-border: #334155;
-  --sidebar-ring: #3b82f6;
+  --sidebar-ring: #60a5fa;
 }
 
 html {
@@ -257,9 +257,9 @@ main,
 .dark .swiss-panel,
 .dark .simas-soft-card,
 .dark .cbt-card {
-  background-color: rgba(15, 23, 42, 0.92);
-  border-color: rgba(255, 255, 255, 0.1);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 4px 14px rgba(0, 0, 0, 0.25);
+  background-color: rgba(15, 23, 42, 0.96);
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 6px 18px rgba(0, 0, 0, 0.3);
 }
 
 .simas-tactile-card {
@@ -273,9 +273,9 @@ main,
 }
 
 .dark .simas-tactile-card {
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.2);
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 6px 20px rgba(0, 0, 0, 0.25);
 }
 
 .simas-tactile-card:hover {
@@ -334,8 +334,73 @@ main,
 }
 
 .dark .simas-dash-header {
-  background-color: #020617;
-  border-color: #1e293b;
+  background-color: #0f172a;
+  border-color: #334155;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* =========================================================================
+   DARK MODE REVAMP: HIGH-CLARITY BUTTONS & INTERACTIVE CONTROLS
+   Memastikan seluruh tombol di Mode Malam tampil tegas, kontras jelas,
+   memiliki garis tepi (border) & bevel halus yang mudah dikenali mata,
+   serta tidak menimpa warna tombol semantik maupun Mode Kontras Tinggi.
+   ========================================================================= */
+html.dark:not(.cbt-high-contrast) .simas-btn-tactile,
+html.dark:not(.cbt-high-contrast) .swiss-button-control {
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+html.dark:not(.cbt-high-contrast) .simas-btn-tactile:hover,
+html.dark:not(.cbt-high-contrast) .swiss-button-control:hover {
+  border-color: rgba(148, 163, 184, 0.6);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+/* Tombol netral / sekunder / outline di mode malam agar lebih terang & tegas */
+html.dark:not(.cbt-high-contrast) :where(button, [role="button"], input[type="button"], input[type="submit"]):not(:disabled):not([class*="bg-blue-"]):not([class*="bg-indigo-"]):not([class*="bg-emerald-"]):not([class*="bg-green-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-amber-"]):not([class*="bg-yellow-"]):not([class*="bg-purple-"]):not([class*="bg-violet-"]):not([class*="bg-cyan-"]):not([class*="bg-teal-"]):not([class*="bg-orange-"]):not([class*="bg-gradient-"]) {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+html.dark:not(.cbt-high-contrast) button[class*="dark:bg-slate-800"],
+html.dark:not(.cbt-high-contrast) button[class*="dark:bg-slate-900"],
+html.dark:not(.cbt-high-contrast) [role="button"][class*="dark:bg-slate-800"],
+html.dark:not(.cbt-high-contrast) [role="button"][class*="dark:bg-slate-900"] {
+  background-color: #1e293b;
+  border-color: #475569;
+  color: #f1f5f9;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+html.dark:not(.cbt-high-contrast) button[class*="dark:bg-slate-800"]:hover,
+html.dark:not(.cbt-high-contrast) button[class*="dark:bg-slate-900"]:hover,
+html.dark:not(.cbt-high-contrast) [role="button"][class*="dark:bg-slate-800"]:hover,
+html.dark:not(.cbt-high-contrast) [role="button"][class*="dark:bg-slate-900"]:hover {
+  background-color: #29374f;
+  border-color: #64748b;
+  color: #ffffff;
+}
+
+/* Tombol berwarna utama (biru, hijau, merah, kuning, indigo) di mode malam: beri highlight atas & kontras tajam */
+html.dark:not(.cbt-high-contrast) button[class*="bg-blue-"],
+html.dark:not(.cbt-high-contrast) button[class*="bg-indigo-"],
+html.dark:not(.cbt-high-contrast) button[class*="bg-emerald-"],
+html.dark:not(.cbt-high-contrast) button[class*="bg-rose-"],
+html.dark:not(.cbt-high-contrast) button[class*="bg-red-"],
+html.dark:not(.cbt-high-contrast) button[class*="bg-amber-"] {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* Tombol disabled di mode malam tetap terbaca namun jelas nonaktif */
+html.dark:not(.cbt-high-contrast) button:disabled {
+  opacity: 0.48;
+  border-color: rgba(100, 116, 139, 0.3);
+}
+
+/* Focus-visible lebih jelas di Mode Malam */
+html.dark:not(.cbt-high-contrast) :where(button, a, input, select, textarea, [role="button"], [role="radio"], [role="checkbox"], [tabindex]):focus-visible {
+  outline: 3px solid #60a5fa !important;
+  outline-offset: 2px !important;
 }
 
 /* Tabular figures for time & exam numbers */
@@ -846,7 +911,7 @@ img {
     -webkit-overflow-scrolling: touch;
     overflow-x: hidden;
     overflow-x: clip;
-    overflow-y: visible;
+    overflow-y: auto;
     min-height: 100%;
     height: auto;
   }
@@ -1111,10 +1176,23 @@ html.android-kiosk-webview *:not(input):not(textarea):not([contenteditable="true
   outline-offset: 2px !important;
 }
 
-/* Jangan paksakan forced-colors Windows 7/10 Chrome secara otomatis kecuali user mengaktifkan Mode Kontras Tinggi */
+/* Jangan paksakan forced-colors / OS High Contrast Windows 7/10 Chrome secara otomatis.
+   Secara default selalu tampilkan Mode Terang (Light Mode) atau Mode Gelap (Dark Mode) normal,
+   kecuali pengguna secara eksplisit mengaktifkan tombol Mode Kontras Tinggi (.cbt-high-contrast). */
+html:not(.cbt-high-contrast) {
+  color-scheme: light;
+}
+
+html.dark:not(.cbt-high-contrast) {
+  color-scheme: dark;
+}
+
 html:not(.cbt-high-contrast),
-html:not(.cbt-high-contrast) body {
-  forced-color-adjust: none;
+html:not(.cbt-high-contrast) *,
+html.win7-lite:not(.cbt-high-contrast),
+html.win7-lite:not(.cbt-high-contrast) * {
+  forced-color-adjust: none !important;
+  -ms-high-contrast-adjust: none !important;
 }
 
 /* Mode Kontras Tinggi Khusus Area Ujian (Opt-in via tombol Aksesibilitas di Navbar Ujian) */

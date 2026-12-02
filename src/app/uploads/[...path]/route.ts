@@ -106,7 +106,7 @@ export async function GET(
       'Content-Type': contentType,
       'Cache-Control': isPublicBrandingAsset
         ? 'public, max-age=86400'
-        : 'private, max-age=300, no-transform',
+        : 'private, max-age=3600, no-transform',
       'X-Content-Type-Options': 'nosniff',
     };
 

@@ -45,7 +45,7 @@ export async function compressImageBuffer(
     const image = sharp(inputBuffer);
     const metadata = await image.metadata();
 
-    let pipeline = sharp(inputBuffer).rotate(); // auto-orient berdasarkan EXIF lalu strip EXIF
+    const pipeline = sharp(inputBuffer).rotate(); // auto-orient berdasarkan EXIF lalu strip EXIF
 
     let outputBuffer: Buffer;
     let finalExt = `.${cleanExt}`;

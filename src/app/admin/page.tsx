@@ -67,6 +67,7 @@ export default function ComprehensiveAdminDashboard() {
   const [siswaList, setSiswaList] = useState<any[]>([])
   const [ujianList, setUjianList] = useState<any[]>([])
   const [selectedMapelId, setSelectedMapelId] = useState<string>('')
+  const [editingSoalId, setEditingSoalId] = useState<string | null>(null)
   const [selectedProktorUjianId, setSelectedProktorUjianId] = useState<string>('')
 
   // Modal Extra Time State
@@ -241,41 +242,6 @@ export default function ComprehensiveAdminDashboard() {
 
     return () => clearInterval(timer)
   }, [activeTab, selectedProktorUjianId])
-
-  const lastTrackedTabRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (!currentUser || !activeTab) return
-    if (activeTab === 'log_aktivitas') {
-      lastTrackedTabRef.current = activeTab
-      return
-    }
-    if (lastTrackedTabRef.current === activeTab) return
-    lastTrackedTabRef.current = activeTab
-
-    const tabLabels: Record<string, string> = {
-      dashboard: 'Dashboard Utama',
-      modul_topik: 'Modul & Topik Soal',
-      bank_soal: 'Bank Soal & Editor',
-      jadwal_ujian: 'Jadwal Tes & Token',
-      proktor_live: 'Proktor Live Monitoring',
-      hasil_koreksi: 'Hasil & Koreksi Ujian',
-      peserta_kelas: 'Peserta & Kelas',
-      pengguna_akses: 'Pengguna & Hak Akses',
-      file_manager: 'File Manager Media',
-      pengaturan: 'Pengaturan Sistem',
-      backup_data: 'Backup & Pemeliharaan',
-    }
-
-    fetch('/api/admin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'TRACK_ADMIN_NAV',
-        tab: activeTab,
-        tabLabel: tabLabels[activeTab] || activeTab,
-      }),
-    }).catch(() => {})
-  }, [activeTab, currentUser])
 
   // Sinkronisasi URL query parameter ketika tab atau topik berubah + ekspos window.cbtAdminAI bagi ChatGPT Task / Gemini Task
   useEffect(() => {
@@ -858,6 +824,7 @@ export default function ComprehensiveAdminDashboard() {
               }}
               onNavigateToEditor={(id) => {
                 if (id) setSelectedMapelId(id)
+                setEditingSoalId(null)
                 setActiveTab('modul_soal')
               }}
               onNavigateToBackup={() => setActiveTab('backup_data')}
@@ -868,14 +835,21 @@ export default function ComprehensiveAdminDashboard() {
 
           {activeTab === 'modul_soal' && (
             <ModulSoalView
+              userRole={currentUser?.role}
               mapelList={mapelList}
               bankSoalList={bankSoalList}
               modulList={modulList}
               selectedMapelId={selectedMapelId}
+              initialEditSoalId={editingSoalId}
+              onClearInitialEditSoalId={() => setEditingSoalId(null)}
               onSelectMapel={(id) => setSelectedMapelId(id)}
-              onNavigateToTopik={() => setActiveTab('modul_topik')}
+              onNavigateToTopik={() => {
+                setEditingSoalId(null)
+                setActiveTab('modul_topik')
+              }}
               onNavigateToDaftarSoal={(id) => {
                 if (id) setSelectedMapelId(id)
+                setEditingSoalId(null)
                 setActiveTab('modul_daftar')
               }}
               showNotification={showNotification}
@@ -900,8 +874,9 @@ export default function ComprehensiveAdminDashboard() {
               selectedMapelId={selectedMapelId}
               onSelectMapel={(id) => setSelectedMapelId(id)}
               onNavigateToTopik={() => setActiveTab('modul_topik')}
-              onNavigateToEditor={(id) => {
+              onNavigateToEditor={(id, soalId) => {
                 if (id) setSelectedMapelId(id)
+                setEditingSoalId(soalId || null)
                 setActiveTab('modul_soal')
               }}
               onNavigateToImport={() => setActiveTab('modul_import')}

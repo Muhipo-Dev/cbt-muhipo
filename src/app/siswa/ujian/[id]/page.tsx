@@ -62,6 +62,11 @@ import {
   exportExamAnswersBackupJSON,
 } from '@/lib/cbt-indexeddb';
 import {
+  extractExamImageUrls,
+  prefetchExamImagesLightweight,
+  attachOfflineImageFallback,
+} from '@/lib/cbt-image-cache';
+import {
   detectExambroApp,
   saveAnswerToAndroidExambro,
   fetchAnswersFromAndroidExambro,
@@ -143,6 +148,7 @@ export default function LembarUjianPage({
   const [highContrast, setHighContrast] = useState(false);
   const [isRefreshingSoal, setIsRefreshingSoal] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
+  const [periodicSyncConnectionAlert, setPeriodicSyncConnectionAlert] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const lastMatchingInteractRef = useRef<number>(0);
   const isRefreshingSoalRef = useRef<boolean>(false);
@@ -197,6 +203,26 @@ export default function LembarUjianPage({
   useEffect(() => {
     ujianInfoRef.current = ujianInfo;
   }, [ujianInfo]);
+
+  // Prefetch ringan gambar soal ke Cache API (ukuran ringan, maks konkurensi 2, ramah perangkat low-end)
+  useEffect(() => {
+    if (!soalList.length) return;
+    const urls = extractExamImageUrls(soalList);
+    if (!urls.length) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void prefetchExamImagesLightweight(urls, controller.signal);
+    }, 600);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [soalList]);
+
+  // Fallback otomatis gambar soal & opsi dari cache lokal saat koneksi terputus
+  useEffect(() => {
+    return attachOfflineImageFallback(questionStageRef.current);
+  }, [currentIndex, isOffline, soalList]);
 
   // Simpan & pulihkan preferensi ukuran font & Mode TTS Bahasa Indonesia peserta di localStorage
   useEffect(() => {
@@ -503,6 +529,7 @@ export default function LembarUjianPage({
         const res = await syncPendingAnswersToServer(ujianId, sisaDetikRef.current);
         if (res.success && res.syncedCount > 0) {
           setSyncStatus('saved');
+          setPeriodicSyncConnectionAlert(false);
         }
       } catch {
         // silent sync retry
@@ -565,6 +592,55 @@ export default function LembarUjianPage({
       }
     };
 
+    const silentPeriodicFullSync = async () => {
+      if (isSubmittedRef.current) return;
+      const currentMap = jawabanMapRef.current;
+      const batchJawaban = Object.entries(currentMap)
+        .filter(([, val]) => Boolean(val && (val.jawabanDipilih || val.raguRagu)))
+        .map(([soalId, val]) => ({
+          soalId,
+          jawabanDipilih: val.jawabanDipilih ?? '',
+          raguRagu: Boolean(val.raguRagu),
+        }));
+
+      if (batchJawaban.length === 0) return;
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setPeriodicSyncConnectionAlert(true);
+        return;
+      }
+
+      try {
+        const res = await fetch(`/api/siswa/ujian/${ujianId}/jawaban`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            batchJawaban,
+            sisaDetik: sisaDetikRef.current,
+          }),
+        });
+
+        if (res.ok) {
+          const json = await res.json().catch(() => null);
+          if (json?.success) {
+            setPeriodicSyncConnectionAlert(false);
+            void markAnswersAsSynced(
+              ujianId,
+              batchJawaban.map((item) => item.soalId)
+            );
+            return;
+          }
+        }
+        // Hanya beri tahu peserta jika pengiriman 15 menitan gagal karena gangguan koneksi/server
+        if (res.status >= 500 || res.status === 0) {
+          setPeriodicSyncConnectionAlert(true);
+        }
+      } catch {
+        // Koneksi terputus saat pengiriman 15 menit -> minta peserta menghubungkan kembali WiFi/jaringan
+        setPeriodicSyncConnectionAlert(true);
+      }
+    };
+
     const handleOffline = () => {
       setIsOffline(true);
       setSyncStatus('offline_saved');
@@ -572,9 +648,11 @@ export default function LembarUjianPage({
 
     const handleOnline = () => {
       setIsOffline(false);
+      setPeriodicSyncConnectionAlert(false);
       // Beri masa tenggang 15 detik saat peserta menghubungkan ulang jaringan agar tidak dianggap pelanggaran
       offlineReconnectGraceUntilRef.current = Date.now() + 15000;
       attemptAutoSync();
+      silentPeriodicFullSync();
       syncServerClockAndStatus();
     };
 
@@ -585,12 +663,14 @@ export default function LembarUjianPage({
 
     const syncInterval = setInterval(attemptAutoSync, 8000);
     const heartbeatInterval = setInterval(syncServerClockAndStatus, 30000);
+    const silentFifteenMinSyncInterval = setInterval(silentPeriodicFullSync, 15 * 60 * 1000);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('online', handleOnline);
 
     return () => {
       clearInterval(syncInterval);
       clearInterval(heartbeatInterval);
+      clearInterval(silentFifteenMinSyncInterval);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
     };
@@ -1033,10 +1113,12 @@ export default function LembarUjianPage({
   // Saat browser berada di Fullscreen API (Chrome Android / Tablet / Desktop), Chromium mematikan zoom bawaan visualViewport.
   // Listener ini memastikan gesture cubit 2 jari ("cubit layar") tetap memperbesar/memperkecil soal & opsi (100% - 300%)
   // tanpa mengganggu scroll 1 jari maupun ketukan tombol touchscreen!
-  // Sinkronisasi Mode Kontras Tinggi Opt-In Khusus Navbar Ujian (TIDAK dipaksakan otomatis di Windows 7/10 Chrome)
+  // Sinkronisasi Mode Kontras Tinggi Opt-In Khusus Navbar Ujian
+  // Di Windows 7 (.win7-lite), JANGAN pernah aktifkan otomatis — default selalu Light Mode / Dark Mode normal
   useEffect(() => {
     try {
-      const savedHc = localStorage.getItem('cbt-exam-high-contrast') === 'true';
+      const isWin7Lite = document.documentElement.classList.contains('win7-lite');
+      const savedHc = !isWin7Lite && localStorage.getItem('cbt-exam-high-contrast') === 'true';
       setHighContrast(savedHc);
       if (savedHc) {
         document.documentElement.classList.add('cbt-high-contrast');
@@ -2107,123 +2189,127 @@ export default function LembarUjianPage({
         {srAnnouncement}
       </div>
 
-      {/* Sticky Header CBT: Sejajar Presisi dengan Main max-w-5xl (Tanpa Offset Kiri/Kanan) */}
+      {/* Sticky Header + Toolbar Navigasi CBT: Satu Kontainer Sticky Anti-Overlap & Anti-Offside di Ponsel */}
+      <div className="sticky top-0 z-40 w-full">
       <header
         id="cbt-exam-header"
-        className="sticky top-0 z-40 w-full bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 lg:px-6 pt-2 sm:pt-2.5 pb-0.5"
+        className="w-full bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-5 lg:px-6 py-1.5 sm:py-2"
       >
-        <div className="max-w-5xl w-full mx-auto min-h-[52px] py-1.5 flex items-center justify-between gap-2">
-          {/* Left: Nomor Soal Aktif & Judul */}
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <div className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-slate-900 dark:bg-blue-600 font-bold text-white text-xs sm:text-sm font-mono shrink-0">
-              {currentIndex + 1}
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate max-w-[105px] xs:max-w-[150px] sm:max-w-xs lg:max-w-md">
-                {ujianInfo?.judul || 'Lembar Ujian CBT'}
-              </h1>
-              <div className="flex items-center gap-1.5 mt-0.5 text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400">
-                <span className="font-semibold font-mono shrink-0">
-                  Soal {currentIndex + 1}/{soalList.length}
-                </span>
-                <span
-                  className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
-                    syncStatus === 'saving'
-                      ? 'bg-amber-500'
-                      : syncStatus === 'offline_saved' || syncStatus === 'error'
-                      ? 'bg-sky-500'
-                      : 'bg-emerald-500'
-                  }`}
-                  title={
-                    syncStatus === 'saving'
-                      ? 'Menyimpan jawaban...'
-                      : syncStatus === 'offline_saved'
-                      ? 'Tersimpan di perangkat (Offline)'
-                      : 'Tersimpan di server'
-                  }
-                />
-                {violationCount > 0 && (
-                  <span className="text-[10px] font-bold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 px-1.5 py-0.2 rounded border border-rose-200 dark:border-rose-800 shrink-0">
-                    Pelanggaran {violationCount}/5
+        <div className="max-w-5xl w-full mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-1.5 md:gap-2">
+          {/* Baris 1 (Ponsel) / Kiri+Tengah (Desktop): Nomor Soal, Judul & Timer */}
+          <div className="w-full md:w-auto md:flex-1 flex items-center justify-between gap-2 min-w-0">
+            {/* Left: Nomor Soal Aktif & Judul */}
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <div className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-md bg-slate-900 dark:bg-blue-600 font-bold text-white text-xs sm:text-sm font-mono shrink-0">
+                {currentIndex + 1}
+              </div>
+              <div className="min-w-0 flex-1">
+                <h1 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                  {ujianInfo?.judul || 'Lembar Ujian CBT'}
+                </h1>
+                <div className="flex items-center gap-1.5 mt-0.5 text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="font-semibold font-mono shrink-0">
+                    Soal {currentIndex + 1}/{soalList.length}
                   </span>
-                )}
+                  <span
+                    className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+                      syncStatus === 'saving'
+                        ? 'bg-amber-500'
+                        : syncStatus === 'offline_saved' || syncStatus === 'error'
+                        ? 'bg-sky-500'
+                        : 'bg-emerald-500'
+                    }`}
+                    title={
+                      syncStatus === 'saving'
+                        ? 'Menyimpan jawaban...'
+                        : syncStatus === 'offline_saved'
+                        ? 'Tersimpan di perangkat (Offline)'
+                        : 'Tersimpan di server'
+                    }
+                  />
+                  {violationCount > 0 && (
+                    <span className="text-[10px] font-bold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 px-1.5 py-0.2 rounded border border-rose-200 dark:border-rose-800 shrink-0">
+                      Pelanggaran {violationCount}/5
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Center: Realtime Countdown Timer (Tabular Nums Anti-Geser) */}
-          <div className="flex items-center gap-2 shrink-0">
-            <div
-              role="timer"
-              aria-label={`Sisa waktu ujian ${formatTime(sisaDetik)}`}
-              className={`min-h-[38px] flex items-center gap-1.5 border px-2.5 sm:px-3 py-1 rounded-lg transition-colors ${
-                sisaDetik <= 300
-                  ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800'
-                  : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <Clock
-                aria-hidden="true"
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  sisaDetik <= 300 ? 'text-rose-600' : 'text-slate-600 dark:text-slate-400'
-                }`}
-              />
-              <span
-                className={`font-mono swiss-tabular-nums text-xs sm:text-sm font-bold tracking-wide ${
-                  sisaDetik <= 300 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-slate-100'
+            {/* Center: Realtime Countdown Timer (Tabular Nums Anti-Geser) */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div
+                role="timer"
+                aria-label={`Sisa waktu ujian ${formatTime(sisaDetik)}`}
+                className={`min-h-[38px] flex items-center gap-1.5 border px-2 sm:px-3 py-1 rounded-lg transition-colors ${
+                  sisaDetik <= 300
+                    ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800'
+                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
                 }`}
               >
-                {formatTime(sisaDetik)}
-              </span>
-            </div>
-
-            <div
-              className={`hidden lg:flex min-h-[38px] items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
-                syncStatus === 'saving'
-                  ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-                  : syncStatus === 'offline_saved' || syncStatus === 'error'
-                  ? 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800'
-                  : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              {syncStatus === 'offline_saved' || syncStatus === 'error' ? (
-                <Database className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
-              ) : (
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    syncStatus === 'saving' ? 'bg-amber-500' : 'bg-emerald-500'
+                <Clock
+                  aria-hidden="true"
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    sisaDetik <= 300 ? 'text-rose-600' : 'text-slate-600 dark:text-slate-400'
                   }`}
                 />
-              )}
-              <span>
-                {syncStatus === 'saving'
-                  ? 'Menyimpan'
-                  : syncStatus === 'offline_saved' || syncStatus === 'error'
-                  ? 'Offline'
-                  : 'Tersimpan'}
-              </span>
-            </div>
+                <span
+                  className={`font-mono swiss-tabular-nums text-xs sm:text-sm font-bold tracking-wide ${
+                    sisaDetik <= 300 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-slate-100'
+                  }`}
+                >
+                  {formatTime(sisaDetik)}
+                </span>
+              </div>
 
-            {isSEB ? (
-              <span className="hidden xl:inline-flex items-center px-2 py-1 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[10px] font-bold">
-                SEB
-              </span>
-            ) : isExambro ? (
-              <span className="hidden xl:inline-flex items-center px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-bold">
-                Exambro
-              </span>
-            ) : null}
+              <div
+                className={`hidden lg:flex min-h-[38px] items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                  syncStatus === 'saving'
+                    ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                    : syncStatus === 'offline_saved' || syncStatus === 'error'
+                    ? 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800'
+                    : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                {syncStatus === 'offline_saved' || syncStatus === 'error' ? (
+                  <Database className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                ) : (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      syncStatus === 'saving' ? 'bg-amber-500' : 'bg-emerald-500'
+                    }`}
+                  />
+                )}
+                <span>
+                  {syncStatus === 'saving'
+                    ? 'Menyimpan'
+                    : syncStatus === 'offline_saved' || syncStatus === 'error'
+                    ? 'Offline'
+                    : 'Tersimpan'}
+                </span>
+              </div>
+
+              {isSEB ? (
+                <span className="hidden xl:inline-flex items-center px-2 py-1 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[10px] font-bold">
+                  SEB
+                </span>
+              ) : isExambro ? (
+                <span className="hidden xl:inline-flex items-center px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-bold">
+                  Exambro
+                </span>
+              ) : null}
+            </div>
           </div>
 
-          {/* Right: Quick Tools (Font Size, ThemeToggle, Mode Suara TTS, Daftar Soal) */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {/* Baris 2 (Ponsel) / Kanan (Desktop): Quick Tools Seragam 44px Anti-Offside */}
+          <div className="w-full md:w-auto flex items-center justify-between md:justify-end gap-1.5 pt-1.5 md:pt-0 border-t border-slate-100 dark:border-slate-800/80 md:border-t-0 shrink-0">
             <button
               type="button"
               onClick={cycleMobileFontSize}
-              className="md:hidden min-w-[36px] min-h-[38px] px-1.5 sm:px-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center justify-center gap-0.5 active:scale-95 touch-manipulation"
+              className="md:hidden flex-1 min-w-[44px] min-h-[44px] px-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1 active:scale-95 touch-manipulation"
               title="Ubah Ukuran Teks Soal"
             >
-              <Type className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
+              <Type className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
               <span>{fontLabelMap[fontSize]}</span>
             </button>
 
@@ -2244,7 +2330,9 @@ export default function LembarUjianPage({
               ))}
             </div>
 
-            <ThemeToggle size="sm" />
+            <div className="flex-1 md:flex-none flex items-center justify-center">
+              <ThemeToggle size="sm" />
+            </div>
 
             {/* Tombol Aksesibilitas Kontras Tinggi (Opt-in khusus Navbar Ujian, tidak dipaksakan di Win 7/10 Chrome) */}
             <button
@@ -2253,13 +2341,13 @@ export default function LembarUjianPage({
               aria-pressed={highContrast}
               aria-label={highContrast ? 'Matikan Mode Kontras Tinggi' : 'Aktifkan Mode Kontras Tinggi'}
               title={highContrast ? 'Mode Kontras Tinggi Aktif (Klik untuk normal)' : 'Aktifkan Mode Kontras Tinggi untuk kenyamanan membaca'}
-              className={`min-h-[38px] min-w-[38px] px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95 touch-manipulation ${
+              className={`flex-1 md:flex-none min-h-[44px] min-w-[44px] px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95 touch-manipulation ${
                 highContrast
                   ? 'bg-amber-400 border-amber-500 text-slate-950 shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
               }`}
             >
-              <Contrast className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <Contrast className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span className="hidden xl:inline">{highContrast ? 'Kontras Aktif' : 'Kontras'}</span>
             </button>
 
@@ -2270,9 +2358,9 @@ export default function LembarUjianPage({
               disabled={isRefreshingSoal}
               aria-label="Muat ulang soal (bebas pelanggaran)"
               title="Refresh Soal (F5) — Muat ulang soal & sinkronisasi jawaban tanpa pelanggaran"
-              className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95 disabled:opacity-60 touch-manipulation"
+              className="flex-1 md:flex-none min-h-[44px] min-w-[44px] px-2 sm:px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95 disabled:opacity-60 touch-manipulation"
             >
-              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isRefreshingSoal ? 'animate-spin text-blue-600 dark:text-blue-400' : ''}`} aria-hidden="true" />
+              <RefreshCw className={`w-4 h-4 shrink-0 ${isRefreshingSoal ? 'animate-spin text-blue-600 dark:text-blue-400' : ''}`} aria-hidden="true" />
               <span className="hidden xl:inline">{isRefreshingSoal ? 'Memuat...' : 'Refresh'}</span>
             </button>
 
@@ -2283,16 +2371,16 @@ export default function LembarUjianPage({
                 aria-pressed={ttsModeEnabled}
                 aria-label={ttsModeEnabled ? 'Matikan Mode Suara Text-to-Speech Bahasa Indonesia' : 'Aktifkan Mode Suara Text-to-Speech Bahasa Indonesia'}
                 title={ttsModeEnabled ? 'Mode Suara TTS Aktif (Klik untuk mematikan)' : 'Aktifkan Mode Suara TTS Bahasa Indonesia'}
-                className={`min-h-[38px] min-w-[38px] px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95 touch-manipulation ${
+                className={`flex-1 md:flex-none min-h-[44px] min-w-[44px] px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 active:scale-95 touch-manipulation ${
                   ttsModeEnabled
                     ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
                     : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
                 }`}
               >
                 {ttsModeEnabled ? (
-                  <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <Volume2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                 ) : (
-                  <Headphones className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <Headphones className="w-4 h-4 shrink-0" aria-hidden="true" />
                 )}
                 <span className="hidden lg:inline">{ttsModeEnabled ? 'TTS Aktif' : 'Mode Suara'}</span>
               </button>
@@ -2302,7 +2390,7 @@ export default function LembarUjianPage({
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                className="min-w-[38px] min-h-[38px] p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs hidden sm:flex items-center justify-center transition cursor-pointer touch-manipulation"
+                className="min-w-[44px] min-h-[44px] p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs hidden sm:flex items-center justify-center transition cursor-pointer touch-manipulation"
                 title="Masuk Mode Layar Penuh"
               >
                 {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -2315,48 +2403,50 @@ export default function LembarUjianPage({
       {/* Toolbar Navigasi Soal di Bagian Atas (Tepat di Bawah Navbar: Sebelumnya, Ragu-Ragu, Daftar Soal, Selanjutnya/Selesai) */}
       <nav
         aria-label="Navigasi Nomor Soal"
-        className="cbt-exam-topbar sticky top-[57px] z-30 w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 lg:px-6 py-2 shadow-2xs"
+        className="cbt-exam-topbar w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-5 lg:px-6 py-1.5 sm:py-2 shadow-2xs"
       >
         <div className="max-w-5xl mx-auto grid grid-cols-4 items-center gap-1.5 sm:gap-2.5">
           <button
             type="button"
             disabled={currentIndex === 0}
             onClick={() => navigateToQuestion(currentIndex - 1)}
-            className="min-h-[44px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 transition cursor-pointer border border-slate-200 dark:border-slate-700 active:scale-[0.98] touch-manipulation"
+            className="min-h-[44px] min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-[11px] sm:text-sm font-semibold text-slate-800 dark:text-slate-100 transition cursor-pointer border border-slate-200 dark:border-slate-700 active:scale-[0.98] touch-manipulation"
           >
             <ChevronLeft className="w-4 h-4 shrink-0" />
-            <span className="truncate">Sebelumnya</span>
+            <span className="hidden sm:inline truncate">Sebelumnya</span>
+            <span className="sm:hidden truncate">Prev</span>
           </button>
 
           <button
             type="button"
             aria-pressed={currentJawaban.raguRagu}
             onClick={handleToggleRagu}
-            className={`min-h-[44px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer border active:scale-[0.98] touch-manipulation ${
+            className={`min-h-[44px] min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-2 rounded-lg text-[11px] sm:text-sm font-semibold transition cursor-pointer border active:scale-[0.98] touch-manipulation ${
               currentJawaban.raguRagu
                 ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
                 : 'bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700'
             }`}
           >
             <BookmarkCheck className="w-4 h-4 shrink-0" />
-            <span className="truncate">{currentJawaban.raguRagu ? 'Ragu: Ya' : 'Ragu-Ragu'}</span>
+            <span className="hidden sm:inline truncate">{currentJawaban.raguRagu ? 'Ragu: Ya' : 'Ragu-Ragu'}</span>
+            <span className="sm:hidden truncate">{currentJawaban.raguRagu ? 'Ragu ✓' : 'Ragu'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowNavGrid(!showNavGrid)}
-            className="min-h-[44px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-lg bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white text-xs sm:text-sm font-semibold transition cursor-pointer active:scale-[0.98] touch-manipulation"
+            className="min-h-[44px] min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-2 rounded-lg bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white text-[11px] sm:text-sm font-semibold transition cursor-pointer active:scale-[0.98] touch-manipulation"
           >
             <Grid className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline truncate">Daftar Soal ({totalTerjawab}/{soalList.length})</span>
-            <span className="sm:hidden font-mono text-xs">{totalTerjawab}/{soalList.length}</span>
+            <span className="sm:hidden font-mono text-[11px]">{totalTerjawab}/{soalList.length}</span>
           </button>
 
           {currentIndex === soalList.length - 1 ? (
             <button
               type="button"
               onClick={() => setShowSubmitModal(true)}
-              className="min-h-[44px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs sm:text-sm font-semibold text-white transition cursor-pointer active:scale-[0.98] touch-manipulation shadow-xs"
+              className="min-h-[44px] min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-[11px] sm:text-sm font-semibold text-white transition cursor-pointer active:scale-[0.98] touch-manipulation shadow-xs"
             >
               <Send className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Selesai</span>
@@ -2365,14 +2455,16 @@ export default function LembarUjianPage({
             <button
               type="button"
               onClick={() => navigateToQuestion(currentIndex + 1)}
-              className="min-h-[44px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs sm:text-sm font-semibold text-white transition cursor-pointer active:scale-[0.98] touch-manipulation shadow-xs"
+              className="min-h-[44px] min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-[11px] sm:text-sm font-semibold text-white transition cursor-pointer active:scale-[0.98] touch-manipulation shadow-xs"
             >
-              <span className="truncate">Selanjutnya</span>
+              <span className="hidden sm:inline truncate">Selanjutnya</span>
+              <span className="sm:hidden truncate">Lanjut</span>
               <ChevronRight className="w-4 h-4 shrink-0" />
             </button>
           )}
         </div>
       </nav>
+      </div>
 
       {/* Banner Status Koneksi Offline (Pengecualian Pelanggaran & Cache Aman di Perangkat) */}
       {(isOffline || syncStatus === 'offline_saved') && (
@@ -2409,6 +2501,32 @@ export default function LembarUjianPage({
           <div className="max-w-5xl mx-auto flex items-center gap-2 font-medium">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>{refreshNotice}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Peringatan Koneksi Khusus jika Pengiriman Jawaban Berkala 15 Menit Gagal */}
+      {periodicSyncConnectionAlert && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="w-full bg-amber-50 dark:bg-amber-950/70 border-b border-amber-300 dark:border-amber-800 px-3 sm:px-5 lg:px-6 py-2 text-amber-900 dark:text-amber-100 text-xs z-20"
+        >
+          <div className="max-w-5xl mx-auto flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 font-medium">
+              <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>
+                Jawaban belum terkirim ke server karena koneksi terputus. Mohon hubungkan kembali koneksi WiFi / jaringan Anda (jawaban tetap aman tersimpan di perangkat).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPeriodicSyncConnectionAlert(false)}
+              aria-label="Tutup peringatan koneksi"
+              className="min-h-[32px] min-w-[32px] px-2 py-1 rounded text-amber-700 dark:text-amber-200 hover:bg-amber-200/60 dark:hover:bg-amber-900/60 font-bold shrink-0 cursor-pointer touch-manipulation"
+            >
+              ✕
+            </button>
           </div>
         </div>
       )}
@@ -2699,7 +2817,7 @@ export default function LembarUjianPage({
                       role="radio"
                       aria-checked={isSelected}
                       onClick={() => handleSelectOpsi(currentSoal.id, opsi.id)}
-                      className={`min-h-[48px] w-full text-left p-3 sm:px-4 sm:py-3 rounded-lg border transition-colors flex items-start gap-3 cursor-pointer touch-manipulation active:scale-[0.995] ${
+                      className={`min-h-[48px] w-full text-start p-3 sm:px-4 sm:py-3 rounded-lg border transition-colors flex items-start gap-3 cursor-pointer touch-manipulation active:scale-[0.995] ${
                         isSelected
                           ? 'bg-blue-50/80 dark:bg-blue-950/40 border-blue-600 dark:border-blue-500 text-slate-900 dark:text-white'
                           : 'bg-white dark:bg-slate-950/40 hover:bg-slate-50 dark:hover:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
@@ -2756,7 +2874,7 @@ export default function LembarUjianPage({
                       role="checkbox"
                       aria-checked={isSelected}
                       onClick={() => handleSelectOpsiKompleks(currentSoal.id, opsi.id)}
-                      className={`min-h-[48px] w-full text-left p-3 sm:px-4 sm:py-3 rounded-lg border transition-colors flex items-start gap-3 cursor-pointer touch-manipulation active:scale-[0.995] ${
+                      className={`min-h-[48px] w-full text-start p-3 sm:px-4 sm:py-3 rounded-lg border transition-colors flex items-start gap-3 cursor-pointer touch-manipulation active:scale-[0.995] ${
                         isSelected
                           ? 'bg-blue-50/80 dark:bg-blue-950/40 border-blue-600 dark:border-blue-500 text-slate-900 dark:text-white'
                           : 'bg-white dark:bg-slate-950/40 hover:bg-slate-50 dark:hover:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'

@@ -42,6 +42,7 @@ export default function SiswaPortalPage() {
   
   // Master lists dari API
   const [semuaList, setSemuaList] = useState<any[]>([]);
+  const [arsipList, setArsipList] = useState<any[]>([]);
   const [availableModuls, setAvailableModuls] = useState<string[]>([]);
   const [stats, setStats] = useState<any>({
     totalSemua: 0,
@@ -103,6 +104,7 @@ export default function SiswaPortalPage() {
           : [];
 
         setSemuaList(rawList);
+        setArsipList(Array.isArray(ujianJson.data.arsipList) ? ujianJson.data.arsipList : []);
         setAvailableModuls(ujianJson.data.availableModuls || []);
         if (ujianJson.data.stats) {
           setStats(ujianJson.data.stats);
@@ -154,19 +156,32 @@ export default function SiswaPortalPage() {
     setCurrentPage(1);
   }, [searchQuery, activeTab, selectedModul, entriesPerPage]);
 
+  // Hanya pertahankan tes yang sedang berlangsung & akan datang (sembunyikan yang sudah selesai / lampau secara realtime)
+  const visibleList = useMemo(() => {
+    const now = serverClock.date;
+    return semuaList.filter((item) => {
+      if (item.isFinished || item.statusPeserta === 'SELESAI' || item.isArchived) return false;
+      const isWorkingNow =
+        item.statusPeserta === 'SEDANG_MENGERJAKAN' &&
+        (item.sisaDetik === undefined || item.sisaDetik > 0);
+      const scheduledEnd = item.waktuSelesai ? new Date(item.waktuSelesai) : null;
+      const isPastNow = !isWorkingNow && (item.isPast || (scheduledEnd ? now > scheduledEnd : false));
+      return !isPastNow;
+    });
+  }, [semuaList, serverClock.date]);
+
   // Client-Side High Performance Filtering & Searching
   const filteredList = useMemo(() => {
-    return semuaList.filter((item) => {
+    const sourceList = activeTab === 'ARSIP' ? arsipList : visibleList;
+    return sourceList.filter((item) => {
       // 1. Filter Tab
       let matchTab = true;
       if (activeTab === 'SIAP') {
         matchTab = item.isReady || item.isWorking;
       } else if (activeTab === 'TODAY') {
-        matchTab = item.isToday && !item.isArsip;
+        matchTab = item.isToday;
       } else if (activeTab === 'MENDATANG') {
-        matchTab = item.isFuture && !item.isArsip && item.statusPeserta !== 'SELESAI';
-      } else if (activeTab === 'ARSIP') {
-        matchTab = item.isArsip || item.isFinished;
+        matchTab = item.isFuture;
       }
 
       // 2. Filter Modul
@@ -189,7 +204,7 @@ export default function SiswaPortalPage() {
 
       return matchTab && matchModul && matchSearch;
     });
-  }, [semuaList, activeTab, selectedModul, searchQuery]);
+  }, [visibleList, arsipList, activeTab, selectedModul, searchQuery]);
 
   // Pagination calculation
   const totalItems = filteredList.length;
@@ -203,15 +218,15 @@ export default function SiswaPortalPage() {
 
   // Counts for tab badges
   const counts = useMemo(() => {
-    const list = semuaList;
+    const list = visibleList;
     return {
       semua: list.length,
       siap: list.filter((i) => i.isReady || i.isWorking).length,
-      today: list.filter((i) => i.isToday && !i.isArsip).length,
-      mendatang: list.filter((i) => i.isFuture && !i.isArsip && i.statusPeserta !== 'SELESAI').length,
-      arsip: list.filter((i) => i.isArsip || i.isFinished).length,
+      today: list.filter((i) => i.isToday).length,
+      mendatang: list.filter((i) => i.isFuture).length,
+      arsip: arsipList.length,
     };
-  }, [semuaList]);
+  }, [visibleList, arsipList]);
 
   const activeBg = pengaturan?.backgroundUrl || '/muhipo-log.jpg';
   const academicYear = pengaturan?.academicYear || '2026/2027';
@@ -303,9 +318,10 @@ export default function SiswaPortalPage() {
               {(
                 [
                   { id: 'SEMUA', label: 'Semua', count: counts.semua },
-                  { id: 'SIAP', label: 'Siap Ujian', count: counts.siap },
+                  { id: 'SIAP', label: 'Berlangsung', count: counts.siap },
                   { id: 'TODAY', label: 'Hari Ini', count: counts.today },
-                  { id: 'ARSIP', label: 'Selesai', count: counts.arsip },
+                  { id: 'MENDATANG', label: 'Akan Datang', count: counts.mendatang },
+                  { id: 'ARSIP', label: 'Arsip', count: counts.arsip },
                 ] as const
               ).map((tab) => {
                 const isActive = activeTab === tab.id;

@@ -8,10 +8,7 @@ import {
   Trash2,
   PlusCircle,
   Edit3,
-  Archive,
-  RotateCcw,
   LogIn,
-  ShieldCheck,
   Clock,
   User,
   Filter,
@@ -44,7 +41,12 @@ interface LogAktivitasViewProps {
   ) => void
 }
 
-type LogCategoryFilter = 'ALL' | 'CREATE' | 'UPDATE' | 'DELETE' | 'RESTORE_ARCHIVE' | 'LOGIN_ACCESS'
+type LogCategoryFilter = 'ALL' | 'CREATE' | 'UPDATE' | 'DELETE' | 'LOGIN'
+
+function isHiddenActivity(aktivitas: string): boolean {
+  const act = (aktivitas || '').toUpperCase().replace(/^ADMIN_AUDIT:/, '')
+  return act === 'TRACK_ADMIN_NAV' || act === 'LOGOUT'
+}
 
 function classifyLogCategory(aktivitas: string): {
   category: LogCategoryFilter
@@ -54,8 +56,18 @@ function classifyLogCategory(aktivitas: string): {
 } {
   const act = (aktivitas || '').toUpperCase().replace(/^ADMIN_AUDIT:/, '')
 
+  if (act === 'LOGIN') {
+    return {
+      category: 'LOGIN',
+      label: 'Login',
+      badgeClass:
+        'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+      Icon: LogIn,
+    }
+  }
+
   if (
-    act.includes('PERMANENT_DELETE') ||
+    act.includes('DELETE') ||
     act.includes('EMPTY_TRASH') ||
     act.includes('FACTORY_RESET') ||
     act.startsWith('RESET_DATA') ||
@@ -63,41 +75,10 @@ function classifyLogCategory(aktivitas: string): {
   ) {
     return {
       category: 'DELETE',
-      label: 'Hapus Permanen',
+      label: 'Hapus',
       badgeClass:
         'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
       Icon: Trash2,
-    }
-  }
-
-  if (act.includes('DELETE')) {
-    const isSoftTopik = act.includes('MAPEL') || act.includes('TOPIK') || act.includes('BANK_SOAL')
-    return {
-      category: 'DELETE',
-      label: isSoftTopik ? 'Ke Recycle Bin' : 'Hapus Data',
-      badgeClass:
-        'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
-      Icon: Trash2,
-    }
-  }
-
-  if (act.includes('RESTORE') || act.includes('UNARCHIVE')) {
-    return {
-      category: 'RESTORE_ARCHIVE',
-      label: 'Pulihkan Data',
-      badgeClass:
-        'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
-      Icon: RotateCcw,
-    }
-  }
-
-  if (act.includes('ARCHIVE')) {
-    return {
-      category: 'RESTORE_ARCHIVE',
-      label: 'Arsipkan',
-      badgeClass:
-        'bg-purple-100 text-purple-800 border-purple-300 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800',
-      Icon: Archive,
     }
   }
 
@@ -109,45 +90,19 @@ function classifyLogCategory(aktivitas: string): {
   ) {
     return {
       category: 'CREATE',
-      label: act.includes('IMPORT') ? 'Import Data' : 'Buat / Tambah',
+      label: 'Tambah',
       badgeClass:
         'bg-blue-100 text-blue-800 border-blue-300 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800',
       Icon: PlusCircle,
     }
   }
 
-  if (
-    act.includes('UPDATE') ||
-    act.includes('SAVE') ||
-    act.includes('RESET_PASSWORD') ||
-    act.includes('RESET_PESERTA') ||
-    act.includes('KOREKSI')
-  ) {
-    return {
-      category: 'UPDATE',
-      label: 'Ubah / Edit',
-      badgeClass:
-        'bg-cyan-100 text-cyan-800 border-cyan-300 dark:bg-cyan-950/60 dark:text-cyan-300 dark:border-cyan-800',
-      Icon: Edit3,
-    }
-  }
-
-  if (act === 'LOGIN' || act === 'LOGOUT' || act === 'TRACK_ADMIN_NAV') {
-    return {
-      category: 'LOGIN_ACCESS',
-      label: act === 'LOGOUT' ? 'Logout Sistem' : act === 'TRACK_ADMIN_NAV' ? 'Navigasi Admin' : 'Login Sistem',
-      badgeClass:
-        'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
-      Icon: LogIn,
-    }
-  }
-
   return {
     category: 'UPDATE',
-    label: act.replace(/_/g, ' ') || 'Aktivitas',
+    label: 'Ubah',
     badgeClass:
-      'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
-    Icon: ShieldCheck,
+      'bg-cyan-100 text-cyan-800 border-cyan-300 dark:bg-cyan-950/60 dark:text-cyan-300 dark:border-cyan-800',
+    Icon: Edit3,
   }
 }
 
@@ -191,8 +146,9 @@ export function LogAktivitasView({
   const filteredLogs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return logs.filter((item) => {
-      // Pastikan log milik akun SISWA tidak pernah ditampilkan di Log Aktivitas Admin
+      // Pastikan log milik akun SISWA serta navigasi menu / logout tidak ditampilkan di Log Aktivitas Admin
       if (item.user?.role === 'SISWA') return false
+      if (isHiddenActivity(item.aktivitas)) return false
       const meta = classifyLogCategory(item.aktivitas)
       if (categoryFilter !== 'ALL' && meta.category !== categoryFilter) {
         return false
@@ -269,7 +225,7 @@ export function LogAktivitasView({
               <span>Log Aktivitas &amp; Audit Sistem Admin</span>
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Mencatat secara otomatis siapa yang membuat, mengubah, mengimpor, memindahkan ke Recycle Bin, memulihkan, atau menghapus data di area Admin &amp; Guru.
+              Mencatat aktivitas penting di area Admin &amp; Guru: <strong>Tambah</strong>, <strong>Ubah</strong>, <strong>Hapus</strong>, dan <strong>Login</strong>.
             </p>
           </div>
 
@@ -314,11 +270,10 @@ export function LogAktivitasView({
             {(
               [
                 { id: 'ALL', label: 'Semua' },
-                { id: 'CREATE', label: 'Buat / Import' },
-                { id: 'UPDATE', label: 'Ubah / Edit' },
-                { id: 'DELETE', label: 'Hapus / Recycle Bin' },
-                { id: 'RESTORE_ARCHIVE', label: 'Pulihkan / Arsip' },
-                { id: 'LOGIN_ACCESS', label: 'Login' },
+                { id: 'CREATE', label: 'Tambah' },
+                { id: 'UPDATE', label: 'Ubah' },
+                { id: 'DELETE', label: 'Hapus' },
+                { id: 'LOGIN', label: 'Login' },
               ] as Array<{ id: LogCategoryFilter; label: string }>
             ).map((f) => (
               <button

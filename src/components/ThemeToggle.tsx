@@ -10,12 +10,12 @@ interface ThemeToggleProps {
 }
 
 export function ThemeToggle({ className = '', size = 'default' }: ThemeToggleProps) {
-  const { theme, setTheme, resolvedTheme } = useTheme()
-  const [mounted, setMounted] = React.useState(false)
-
-  React.useEffect(() => {
-    setMounted(true)
-  }, [])
+  const { setTheme, resolvedTheme } = useTheme()
+  const mounted = React.useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  )
 
   if (!mounted) {
     const placeholderSize =
@@ -48,7 +48,9 @@ export function ThemeToggle({ className = '', size = 'default' }: ThemeTogglePro
       }
       try {
         localStorage.setItem('cbt_theme_cache', newTheme)
-      } catch (err) {}
+      } catch {
+        // Ignore storage quota / private mode errors
+      }
     }
   }
 

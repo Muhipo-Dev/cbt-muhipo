@@ -52,10 +52,10 @@ export function detectDeviceSecurityInfo(): DeviceSecurityInfo {
   const w: any = window;
   const isExambroOrSEB = Boolean(
     /SEB|SafeExamBrowser|Exambro|ExamBrowser|CBTExambro|Examora|FlyExam|CandyExambro|MuhipoExambro/i.test(ua) ||
-      w.Exambro ||
-      w.Android ||
-      w.cbtBridge ||
-      w.SafeExamBrowser
+    w.Exambro ||
+    w.Android ||
+    w.cbtBridge ||
+    w.SafeExamBrowser
   );
 
   const hasDisplayMedia = Boolean(
@@ -69,16 +69,16 @@ export function detectDeviceSecurityInfo(): DeviceSecurityInfo {
   const docEl: any = doc.documentElement || {};
   const canElementRequestFs = Boolean(
     docEl.requestFullscreen ||
-      docEl.webkitRequestFullscreen ||
-      docEl.mozRequestFullScreen ||
-      docEl.msRequestFullscreen
+    docEl.webkitRequestFullscreen ||
+    docEl.mozRequestFullScreen ||
+    docEl.msRequestFullscreen
   );
   const hasNativeFullscreen = Boolean(
     canElementRequestFs &&
-      (doc.fullscreenEnabled ||
-        doc.webkitFullscreenEnabled ||
-        doc.mozFullScreenEnabled ||
-        doc.msFullscreenEnabled)
+    (doc.fullscreenEnabled ||
+      doc.webkitFullscreenEnabled ||
+      doc.mozFullScreenEnabled ||
+      doc.msFullscreenEnabled)
   );
 
   // Pada iPhone (isIOS && !isTablet) serta aplikasi Exambro/SEB yang sudah berjalan dalam native Kiosk Mode penuh,
@@ -161,7 +161,7 @@ class CBTSecurityAudio {
         this.cachedIndonesianVoice = selected;
         return selected;
       }
-    } catch {}
+    } catch { }
     return this.cachedIndonesianVoice;
   }
 
@@ -178,7 +178,7 @@ class CBTSecurityAudio {
       }
 
       if (this.audioCtx && this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume().catch(() => {});
+        this.audioCtx.resume().catch(() => { });
       }
 
       // Mainkan silent oscillator sekejap agar policy Web Audio iOS/Safari/Android ter-unlock
@@ -224,7 +224,7 @@ class CBTSecurityAudio {
       if (!this.audioCtx) return;
 
       if (this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume().catch(() => {});
+        this.audioCtx.resume().catch(() => { });
       }
 
       const now = this.audioCtx.currentTime;
@@ -295,7 +295,7 @@ class CBTSecurityAudio {
       if (!this.audioCtx) return;
 
       if (this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume().catch(() => {});
+        this.audioCtx.resume().catch(() => { });
       }
 
       const now = this.audioCtx.currentTime;
@@ -371,7 +371,7 @@ class CBTSecurityAudio {
       setTimeout(() => {
         try {
           window.speechSynthesis.speak(utterance);
-        } catch {}
+        } catch { }
       }, 40);
     } catch (e) {
       console.warn('Speech synthesis error:', e);
@@ -514,10 +514,10 @@ export function isCurrentlyFullscreen(): boolean {
   const doc: any = document;
   return Boolean(
     doc.fullscreenElement ||
-      doc.webkitFullscreenElement ||
-      doc.webkitCurrentFullScreenElement ||
-      doc.mozFullScreenElement ||
-      doc.msFullscreenElement
+    doc.webkitFullscreenElement ||
+    doc.webkitCurrentFullScreenElement ||
+    doc.mozFullScreenElement ||
+    doc.msFullscreenElement
   );
 }
 
@@ -539,7 +539,7 @@ export function setupExamKeyboardLockdown(
   onViolation?: (keyCombo: string) => void,
   onBeforeReload?: () => void
 ) {
-  if (typeof window === 'undefined') return () => {};
+  if (typeof window === 'undefined') return () => { };
 
   const handleKeyDown = (e: KeyboardEvent) => {
     const isCmd = e.metaKey;
@@ -650,7 +650,7 @@ export function setupExamKeyboardLockdown(
       if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
         try {
           navigator.clipboard.writeText('');
-        } catch {}
+        } catch { }
       }
       onViolation?.('Pengambilan tangkapan layar maupun perekaman layar tidak diperkenankan selama ujian berlangsung.');
       return false;
@@ -664,10 +664,10 @@ export function setupExamKeyboardLockdown(
         e.key.toLowerCase() === 'a'
           ? 'pilih semua teks'
           : e.key.toLowerCase() === 'c'
-          ? 'salin teks'
-          : e.key.toLowerCase() === 'x'
-          ? 'potong teks'
-          : 'tempel teks';
+            ? 'salin teks'
+            : e.key.toLowerCase() === 'x'
+              ? 'potong teks'
+              : 'tempel teks';
       onViolation?.(`Fitur ${actionName} dinonaktifkan demi menjaga kejujuran akademik.`);
       return false;
     }
@@ -689,18 +689,18 @@ export function setupExamKeyboardLockdown(
  * Mengunci History Browser (History Trap) agar tombol Back / Gesture Swipe Back HP Android & iOS Safari dicegah total
  */
 export function setupBrowserNavigationLock(onBackAttempt?: () => void) {
-  if (typeof window === 'undefined') return () => {};
+  if (typeof window === 'undefined') return () => { };
 
   // Dorong 2 lapis buffer history agar swipe-back cepat di Chrome Android / Safari iOS tidak langsung keluar halaman
   try {
     window.history.pushState({ cbtLocked: 1 }, '', window.location.href);
     window.history.pushState({ cbtLocked: 2 }, '', window.location.href);
-  } catch {}
+  } catch { }
 
   const handlePopState = () => {
     try {
       window.history.pushState({ cbtLocked: 2 }, '', window.location.href);
-    } catch {}
+    } catch { }
     onBackAttempt?.();
   };
 
@@ -754,7 +754,7 @@ export function isMobileSplitScreenDetected(): boolean {
  * Anti-Screenshot & Screen-Recording Protection Engine
  */
 export function setupAntiScreenshotAndRecording(onViolation?: (detail: string) => void) {
-  if (typeof window === 'undefined') return () => {};
+  if (typeof window === 'undefined') return () => { };
 
   let originalGetDisplayMedia: any = null;
   if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
@@ -774,7 +774,7 @@ export function setupAntiScreenshotAndRecording(onViolation?: (detail: string) =
       if (navigator.clipboard && navigator.clipboard.writeText) {
         try {
           navigator.clipboard.writeText('');
-        } catch {}
+        } catch { }
       }
       onViolation?.('Pengambilan tangkapan layar tidak diperkenankan selama pelaksanaan ujian.');
     }

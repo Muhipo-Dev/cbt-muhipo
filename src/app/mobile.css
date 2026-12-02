@@ -15,9 +15,9 @@
 }
 
 .dark {
-  --cbt-mobile-bg: #020617;
+  --cbt-mobile-bg: #070b14;
   --cbt-mobile-card-bg: #0f172a;
-  --cbt-mobile-sheet-bg: #0f172a;
+  --cbt-mobile-sheet-bg: #111c33;
 }
 
 /* ==========================================================================
@@ -37,22 +37,22 @@
   }
 
   .dark {
-    --background: #020617;
-    --foreground: #ffffff;
+    --background: #070b14;
+    --foreground: #f8fafc;
     --card: #0f172a;
-    --card-foreground: #ffffff;
+    --card-foreground: #f8fafc;
     --muted-foreground: #cbd5e1;
-    --border: #334155;
-    --input: #334155;
-    --cbt-mobile-bg: #020617;
+    --border: #3b4c66;
+    --input: #475569;
+    --cbt-mobile-bg: #070b14;
   }
 
   /* Prevent horizontal overflow & optimize 1-finger scroll (all directions) + 2-finger pinch-zoom
-     Menggunakan overflow-x: clip + overflow-y: visible agar native viewport scroll tidak terpecah */
+     Selaras dengan globals.css & ionic-mobile.css: html sebagai satu-satunya root scroll container (overflow-y: auto) */
   html {
     overflow-x: hidden;
     overflow-x: clip;
-    overflow-y: visible;
+    overflow-y: auto;
     min-height: 100%;
     height: auto !important;
     touch-action: manipulation !important;
@@ -142,7 +142,7 @@
     html {
       overflow-x: hidden !important;
       overflow-x: clip !important;
-      overflow-y: visible !important;
+      overflow-y: auto !important;
       height: auto !important;
     }
 

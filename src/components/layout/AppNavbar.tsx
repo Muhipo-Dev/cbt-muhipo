@@ -2,7 +2,6 @@
 
 import React from 'react'
 import Link from 'next/link'
-import NextImage from 'next/image'
 import { LogOut, User, Menu } from 'lucide-react'
 import { ThemeToggle } from '@/components/ThemeToggle'
 

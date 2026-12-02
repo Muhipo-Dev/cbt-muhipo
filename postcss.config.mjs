@@ -1,6 +1,7 @@
 const config = {
   plugins: {
     "@tailwindcss/postcss": {},
+    "./postcss-win7-compat.cjs": {},
   },
 };
 

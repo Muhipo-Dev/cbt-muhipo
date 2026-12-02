@@ -67,16 +67,25 @@ export default function RootLayout({
                 try {
                   var ua = navigator.userAgent || '';
                   var isAndroid = /Android/i.test(ua);
+                  var isWin7 = /Windows NT 6\\.[0-3]/i.test(ua);
                   var isOldWebView = isAndroid && (/wv|Version\\/[0-9.]+/i.test(ua) || !/Chrome\\/[0-9]+/i.test(ua));
                   var chromeMatch = ua.match(/Chrome\\/([0-9]+)/);
-                  var isOldChrome = chromeMatch && parseInt(chromeMatch[1], 10) < 88;
-                  
-                  // Deteksi perangkat dengan spek RAM kecil / CPU core terbatas
+                  var firefoxMatch = ua.match(/Firefox\\/([0-9]+)/);
+                  var isOldChrome = chromeMatch && parseInt(chromeMatch[1], 10) <= 110;
+                  var isOldFirefox = firefoxMatch && parseInt(firefoxMatch[1], 10) <= 115;
+
+                  // Deteksi perangkat dengan spek RAM kecil / CPU core terbatas (termasuk PC Windows 7 ringan)
                   var lowRam = typeof navigator.deviceMemory === 'number' && navigator.deviceMemory <= 3;
-                  var lowCpu = typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 4;
+                  var lowCpu = typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 2;
                   var isLowPowerMobile = isAndroid || /iPhone|iPad|iPod/i.test(ua);
-                  
-                  if (isOldWebView || isOldChrome || lowRam || (isLowPowerMobile && lowCpu)) {
+                  var lowMobileCpu = isLowPowerMobile && typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 4;
+
+                  if (isWin7) {
+                    document.documentElement.classList.add('win7-lite');
+                    // Pastikan Windows 7 selalu mulai dalam mode normal (Light/Dark Mode), bukan Mode Kontras Tinggi
+                    document.documentElement.classList.remove('cbt-high-contrast');
+                  }
+                  if (isWin7 || isOldWebView || isOldChrome || isOldFirefox || lowRam || lowCpu || lowMobileCpu) {
                     document.documentElement.classList.add('low-end-webview');
                   }
                   if (isAndroid && (/wv|Version\\/[0-9.]+/i.test(ua) || typeof window.Android !== 'undefined' || typeof window.Exambro !== 'undefined')) {
@@ -92,7 +101,7 @@ export default function RootLayout({
             __html: `
               (function() {
                 try {
-                  var CBT_BUILD_VERSION = 'cbt-ai-math-engine-v4.4';
+                  var CBT_BUILD_VERSION = 'cbt-win7-compat-v4.5';
                   var cachedVer = localStorage.getItem('cbt_client_cache_ver');
                   if (cachedVer !== CBT_BUILD_VERSION) {
                     if ('caches' in window && window.caches && typeof caches.keys === 'function') {

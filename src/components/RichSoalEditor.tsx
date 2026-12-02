@@ -517,7 +517,7 @@ export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorP
           <button
             type="button"
             onClick={() =>
-              insertHtml('<div class="font-arabic dir-rtl" style="font-size: 1.3em; line-height: 2;">كَتَبَ النَّصَّ هُنَا</div>')
+              insertHtml('<div dir="rtl" class="font-arabic dir-rtl" style="direction: rtl; text-align: right; font-size: 1.3em; line-height: 2;">كَتَبَ النَّصَّ هُنَا</div>')
             }
             className="px-2 py-1 text-[11px] font-semibold rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
           >
@@ -621,7 +621,7 @@ export function RichSoalEditor({ value, onChange, placeholder }: RichSoalEditorP
             }
             setTimeout(syncDom, 20)
           }}
-          className="w-full min-h-[160px] max-h-[340px] p-3 text-sm bg-white dark:bg-slate-950 border border-t-0 border-slate-300 dark:border-white/20 rounded-b-md focus:outline-none focus:border-blue-500 overflow-y-auto overscroll-contain leading-relaxed"
+          className="cbt-soal-fidelity w-full min-h-[160px] max-h-[340px] p-3 text-sm bg-white dark:bg-slate-950 border border-t-0 border-slate-300 dark:border-white/20 rounded-b-md focus:outline-none focus:border-blue-500 overflow-y-auto overscroll-contain leading-relaxed"
         />
       )}
 

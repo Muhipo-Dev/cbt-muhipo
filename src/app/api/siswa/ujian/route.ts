@@ -211,43 +211,56 @@ export async function GET(request: NextRequest) {
       };
     });
 
+    // Pisahkan jadwal tes aktif/mendatang vs arsip/selesai/lampau
+    const activeAndUpcomingList = formattedList.filter(
+      (item) => !item.isFinished && !item.isArchived && (!item.isPast || item.isWorking)
+    );
+    const archivedAndCompletedAll = formattedList.filter(
+      (item) => item.isFinished || item.isArchived || (item.isPast && !item.isWorking)
+    );
+
     // Modul list unik untuk filter tab di frontend
     const availableModuls = Array.from(
       new Set(formattedList.map((item) => item.modulNama).filter(Boolean))
     );
 
     // Filter server-side opsional jika parameter q atau modul dikirim
-    let filteredList = formattedList;
-    if (searchKeyword) {
-      filteredList = filteredList.filter(
-        (item) =>
-          item.judul.toLowerCase().includes(searchKeyword) ||
-          item.kodeUjian.toLowerCase().includes(searchKeyword) ||
-          item.mataPelajaran.toLowerCase().includes(searchKeyword) ||
-          item.modulNama.toLowerCase().includes(searchKeyword) ||
-          item.guruPengampu.toLowerCase().includes(searchKeyword)
-      );
-    }
-    if (modulFilter && modulFilter !== 'SEMUA') {
-      filteredList = filteredList.filter(
-        (item) => item.modulNama.toLowerCase() === modulFilter.toLowerCase()
-      );
-    }
+    const applySearchAndModul = (list: typeof formattedList) => {
+      let res = list;
+      if (searchKeyword) {
+        res = res.filter(
+          (item) =>
+            item.judul.toLowerCase().includes(searchKeyword) ||
+            item.kodeUjian.toLowerCase().includes(searchKeyword) ||
+            item.mataPelajaran.toLowerCase().includes(searchKeyword) ||
+            item.modulNama.toLowerCase().includes(searchKeyword) ||
+            item.guruPengampu.toLowerCase().includes(searchKeyword)
+        );
+      }
+      if (modulFilter && modulFilter !== 'SEMUA') {
+        res = res.filter(
+          (item) => item.modulNama.toLowerCase() === modulFilter.toLowerCase()
+        );
+      }
+      return res;
+    };
 
-    const ujianListHariIni = filteredList.filter((item) => item.isToday && !item.isArsip);
-    const ujianListAktifReady = filteredList.filter((item) => item.isReady);
-    const ujianListMendatang = filteredList.filter((item) => item.isFuture && !item.isArchived);
-    const arsipList = filteredList.filter((item) => item.isArsip || item.isFinished);
+    const filteredList = applySearchAndModul(activeAndUpcomingList);
+    const arsipList = applySearchAndModul(archivedAndCompletedAll);
+
+    const ujianListHariIni = filteredList.filter((item) => item.isToday);
+    const ujianListAktifReady = filteredList.filter((item) => item.isReady || item.isWorking);
+    const ujianListMendatang = filteredList.filter((item) => item.isFuture);
 
     // Statistik komprehensif
     const stats = {
-      totalSemua: formattedList.length,
-      totalSiap: formattedList.filter((item) => item.isReady).length,
-      totalSedangMengerjakan: formattedList.filter((item) => item.isWorking).length,
-      totalHariIni: formattedList.filter((item) => item.isToday && !item.isArsip).length,
-      totalMendatang: formattedList.filter((item) => item.isFuture).length,
-      totalSelesai: formattedList.filter((item) => item.isFinished).length,
-      totalArsip: formattedList.filter((item) => item.isArsip).length,
+      totalSemua: activeAndUpcomingList.length,
+      totalSiap: activeAndUpcomingList.filter((item) => item.isReady || item.isWorking).length,
+      totalSedangMengerjakan: activeAndUpcomingList.filter((item) => item.isWorking).length,
+      totalHariIni: activeAndUpcomingList.filter((item) => item.isToday).length,
+      totalMendatang: activeAndUpcomingList.filter((item) => item.isFuture).length,
+      totalSelesai: archivedAndCompletedAll.filter((item) => item.isFinished).length,
+      totalArsip: archivedAndCompletedAll.length,
     };
 
     return NextResponse.json({
@@ -264,7 +277,7 @@ export async function GET(request: NextRequest) {
           foto: dbUser.foto,
         },
         semuaList: filteredList,
-        ujianList: ujianListHariIni.length > 0 ? ujianListHariIni : filteredList.filter((item) => !item.isArsip),
+        ujianList: ujianListHariIni.length > 0 ? ujianListHariIni : filteredList,
         ujianListAktifReady,
         ujianListMendatang,
         arsipList,

@@ -417,11 +417,17 @@ export async function recordAdminAuditLog(params: {
   const { user, action, body, preContext = {}, extraDetail } = params;
   const actorId = user?.userId || user?.id;
   if (!actorId || !action) return;
-  // Jangan log aksi pembersihan log audit itu sendiri
-  if (action === 'CLEAR_OLD_AUDIT_LOGS') return;
+  const cleanAction = action.toUpperCase().trim();
+  // Hanya catat aktivitas Tambah, Ubah, Hapus, dan Login (abaikan navigasi menu, logout, dan pembersihan log)
+  if (
+    cleanAction === 'CLEAR_OLD_AUDIT_LOGS' ||
+    cleanAction === 'TRACK_ADMIN_NAV' ||
+    cleanAction === 'LOGOUT'
+  ) {
+    return;
+  }
 
   try {
-    const cleanAction = action.toUpperCase().trim();
     const detail = buildAuditDetailSentence(user!, cleanAction, body, preContext, extraDetail);
 
     await prisma.logAktivitasUjian.create({

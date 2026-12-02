@@ -57,7 +57,8 @@ export function TesDaftarView({
   }
 
   const [filterModul, setFilterModul] = useState('SEMUA')
-  const [entriesPerPage, setEntriesPerPage] = useState(10)
+  const [sortBy, setSortBy] = useState<'TERBARU' | 'TERLAMA' | 'TANGGAL_DESC' | 'TANGGAL_ASC'>('TERBARU')
+  const [entriesPerPage, setEntriesPerPage] = useState(12)
   const [currentPage, setCurrentPage] = useState(1)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [showEditModal, setShowEditModal] = useState(false)
@@ -476,6 +477,16 @@ export function TesDaftarView({
     }
 
     return matchSearch && matchStatus && matchModul
+  }).sort((a: any, b: any) => {
+    const createdA = a.createdAt ? new Date(a.createdAt).getTime() : (a.waktuMulai ? new Date(a.waktuMulai).getTime() : 0)
+    const createdB = b.createdAt ? new Date(b.createdAt).getTime() : (b.waktuMulai ? new Date(b.waktuMulai).getTime() : 0)
+    const startA = a.waktuMulai ? new Date(a.waktuMulai).getTime() : createdA
+    const startB = b.waktuMulai ? new Date(b.waktuMulai).getTime() : createdB
+
+    if (sortBy === 'TERBARU') return createdB - createdA
+    if (sortBy === 'TERLAMA') return createdA - createdB
+    if (sortBy === 'TANGGAL_DESC') return startB - startA
+    return startA - startB
   })
 
   // Pagination calculation
@@ -530,216 +541,293 @@ export function TesDaftarView({
         </div>
       </div>
 
-      {/* Filter & Search */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-        <div className="relative sm:col-span-2">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value)
-              setCurrentPage(1)
-            }}
-            placeholder="Cari judul tes ujian atau nama topik mapel..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-white/10 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
-          />
+      {/* Filter, Sort & Search */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-2xs space-y-3">
+        {/* Quick Tab Aktif vs Arsip (Seragam Dashboard Peserta) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-0.5">
+          {(
+            [
+              {
+                id: 'AKTIF',
+                label: 'Tes Aktif',
+                count: (jadwalList || []).filter((u) => u.status !== 'NONAKTIF').length,
+              },
+              {
+                id: 'ALL',
+                label: 'Semua',
+                count: (jadwalList || []).length,
+              },
+              {
+                id: 'NONAKTIF',
+                label: 'Arsip Tes',
+                count: (jadwalList || []).filter((u) => u.status === 'NONAKTIF').length,
+              },
+            ] as const
+          ).map((tab) => {
+            const isActive = filterStatus === tab.id
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setFilterStatus(tab.id)
+                  setCurrentPage(1)
+                }}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition cursor-pointer touch-manipulation ${
+                  isActive
+                    ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-bold ${
+                    isActive
+                      ? 'bg-white/20 text-white'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            )
+          })}
         </div>
 
-        <div>
-          <select
-            value={filterModul}
-            onChange={(e) => {
-              setFilterModul(e.target.value)
-              setCurrentPage(1)
-            }}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-white/10 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
-          >
-            <option value="SEMUA">Semua Modul Kategori</option>
-            {rawModulNames.filter(m => m !== 'SEMUA').map((m) => (
-              <option key={m} value={m}>
-                Modul: {m}
-              </option>
-            ))}
-          </select>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div className="relative sm:col-span-2">
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value)
+                setCurrentPage(1)
+              }}
+              placeholder="Cari judul tes ujian, kode, atau topik mapel..."
+              className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base sm:text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+            />
+          </div>
+
+          <div>
+            <select
+              aria-label="Filter Modul"
+              value={filterModul}
+              onChange={(e) => {
+                setFilterModul(e.target.value)
+                setCurrentPage(1)
+              }}
+              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base sm:text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
+            >
+              <option value="SEMUA">Semua Modul Kategori</option>
+              {rawModulNames.filter(m => m !== 'SEMUA').map((m) => (
+                <option key={m} value={m}>
+                  Modul: {m}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <select
+              aria-label="Filter Status"
+              value={filterStatus}
+              onChange={(e) => {
+                setFilterStatus(e.target.value)
+                setCurrentPage(1)
+              }}
+              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base sm:text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
+            >
+              <option value="ALL">Semua Status</option>
+              <option value="AKTIF">Hanya Jadwal Aktif</option>
+              <option value="DIJADWALKAN">Dijadwalkan</option>
+              <option value="SEDANG_BERJALAN">Sedang Berjalan</option>
+              <option value="NONAKTIF">Diarsipkan (Nonaktif)</option>
+            </select>
+          </div>
+
+          <div>
+            <select
+              aria-label="Urutkan Jadwal Tes"
+              data-ai-field="sort-jadwal-tes"
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value as 'TERBARU' | 'TERLAMA' | 'TANGGAL_DESC' | 'TANGGAL_ASC')
+                setCurrentPage(1)
+              }}
+              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base sm:text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
+            >
+              <option value="TERBARU">Urutkan: Terbaru → Terlama</option>
+              <option value="TERLAMA">Urutkan: Terlama → Terbaru</option>
+              <option value="TANGGAL_ASC">Tanggal Pelaksanaan: Terdekat</option>
+              <option value="TANGGAL_DESC">Tanggal Pelaksanaan: Terbaru</option>
+            </select>
+          </div>
         </div>
 
-        <div>
-          <select
-            value={filterStatus}
-            onChange={(e) => {
-              setFilterStatus(e.target.value)
-              setCurrentPage(1)
-            }}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-white/10 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
-          >
-            <option value="ALL">Semua Status (Aktif & Arsip)</option>
-            <option value="AKTIF">Hanya Jadwal Aktif</option>
-            <option value="DIJADWALKAN">Status: Dijadwalkan</option>
-            <option value="SEDANG_BERJALAN">Status: Sedang Berjalan</option>
-            <option value="NONAKTIF">Status: Diarsipkan (Nonaktif)</option>
-          </select>
+        <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+          <label className="inline-flex items-center gap-2 cursor-pointer select-none font-semibold text-slate-700 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={selectedIds.length === filtered.length && filtered.length > 0}
+              onChange={handleToggleSelectAll}
+              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer w-4 h-4"
+            />
+            <span>Pilih Semua ({filtered.length} jadwal tes)</span>
+          </label>
+          <span className="text-[11px]">
+            Menampilkan <b className="text-slate-900 dark:text-white">{paginatedList.length}</b> dari <b>{filtered.length}</b>
+          </span>
         </div>
       </div>
 
-      {/* Table Daftar Tes */}
-      <div className="bg-white/85 dark:bg-slate-900/80 border border-slate-200/80 dark:border-white/10 rounded-2xl overflow-hidden shadow-sm backdrop-blur-xl">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-700 dark:text-slate-300">
-            <thead className="bg-slate-100/90 dark:bg-slate-950/90 text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-white/10 font-bold uppercase tracking-wider text-[11px]">
-              <tr>
-                <th className="py-3.5 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.length === filtered.length && filtered.length > 0}
-                    onChange={handleToggleSelectAll}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer w-3.5 h-3.5"
-                  />
-                </th>
-                <th className="py-3.5 px-4">Judul Tes Ujian</th>
-                <th className="py-3.5 px-4">Topik / Mapel</th>
-                <th className="py-3.5 px-4">Durasi & Jadwal</th>
-                <th className="py-3.5 px-4 text-center">Group & Peserta</th>
-                <th className="py-3.5 px-4 text-center">Status</th>
-                <th className="py-3.5 px-4 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200/60 dark:divide-white/5">
-              {paginatedList.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="text-center py-12 text-slate-400 font-medium">
-                    Tidak ada jadwal tes yang sesuai filter.
-                  </td>
-                </tr>
-              ) : (
-                paginatedList.map((u) => {
-                  const mapelObj = u.mataPelajaran || u.bankSoal
-                  const isArchived = u.status === 'NONAKTIF'
-                  const isSelected = selectedIds.includes(u.id)
-
-                  return (
-                    <tr
-                      key={u.id}
-                      className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition ${
-                        isSelected ? 'bg-blue-50/40 dark:bg-blue-950/20' : ''
-                      } ${isArchived ? 'opacity-80 bg-slate-50/30 dark:bg-slate-900/30' : ''}`}
-                    >
-                      <td className="py-3.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleSelectRow(u.id)}
-                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer w-3.5 h-3.5"
-                        />
-                      </td>
-                      <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                        <div className="flex items-center gap-1.5">
-                          <span>{u.judul}</span>
-                          {isArchived && (
-                            <span className="text-[10px] text-amber-600 dark:text-amber-400 font-mono font-semibold">
-                              (Arsip)
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 font-medium text-slate-600 dark:text-slate-300">
-                        <div>{mapelObj?.nama || '-'}</div>
-                        <div className="flex flex-wrap items-center gap-1 mt-1">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                              u.modePenilaian === 'POIN_SOAL'
-                                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/40'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-white/10'
-                            }`}
-                          >
-                            {u.modePenilaian === 'POIN_SOAL' ? 'Poin Soal' : 'Skala 100'}
-                          </span>
-                          {u.maxSoal ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border border-indigo-200/60 dark:border-indigo-800/40">
-                              Kuota: {u.minSoal && u.minSoal !== u.maxSoal ? `${u.minSoal}-${u.maxSoal}` : u.maxSoal} Soal
-                            </span>
-                          ) : null}
-                          {u.minJawaban ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/40">
-                              Min: {u.minJawaban} Jwb
-                            </span>
-                          ) : null}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <div className="space-y-0.5">
-                          <span className="font-bold text-slate-900 dark:text-white block">
-                            {u.durasiMenit} Menit
-                          </span>
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-slate-400" />
-                            {new Date(u.waktuMulai).toLocaleDateString('id-ID', { dateStyle: 'medium' })}{' '}
-                            <span className="font-mono font-medium text-slate-700 dark:text-slate-300">
-                              {new Date(u.waktuMulai).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-center">
-                        <span className="px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold text-[11px] border border-blue-500/20">
-                          {u._count?.pesertaUjian ?? 0} Siswa
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-center">
-                        <span
-                          className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase border ${
-                            isArchived
-                              ? 'bg-slate-500/10 text-slate-500 border-slate-500/20'
-                              : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                          }`}
-                        >
-                          {isArchived ? 'Diarsipkan (Nonaktif)' : u.status}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            data-ai-action="edit-ujian"
-                            data-ai-ujian-id={u.id}
-                            onClick={() => handleOpenEdit(u)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition cursor-pointer touch-manipulation"
-                            title="Edit Pengaturan Tes"
-                          >
-                            <Edit className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            data-ai-action="archive-ujian"
-                            data-ai-ujian-id={u.id}
-                            onClick={() => handleArchive(u)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/30 transition cursor-pointer touch-manipulation"
-                            title={isArchived ? 'Aktifkan Kembali Tes' : 'Arsipkan Tes'}
-                          >
-                            {isArchived ? <ArchiveRestore className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
-                          </button>
-                          <button
-                            type="button"
-                            data-ai-action="delete-ujian"
-                            data-ai-ujian-id={u.id}
-                            onClick={() => handleDelete(u)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition cursor-pointer touch-manipulation"
-                            title="Hapus Tes Permanen"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })
-              )}
-            </tbody>
-          </table>
+      {/* Card Grid Daftar Tes (Gaya Seragam Dashboard Peserta dengan Tombol Aksi Admin/Superadmin) */}
+      {paginatedList.length === 0 ? (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl py-14 px-6 text-center text-slate-400 font-medium text-xs">
+          Tidak ada jadwal tes yang sesuai filter.
         </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {paginatedList.map((u) => {
+            const mapelObj = u.mataPelajaran || u.bankSoal
+            const isArchived = u.status === 'NONAKTIF'
+            const isSelected = selectedIds.includes(u.id)
+            const startDt = u.waktuMulai ? new Date(u.waktuMulai) : null
+            const endDt = u.waktuSelesai ? new Date(u.waktuSelesai) : null
 
-        {/* Table Bottom Pagination & Bulk Actions */}
-        <div className="p-3 bg-slate-50/80 dark:bg-slate-950/60 border-t border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+            return (
+              <div
+                key={u.id}
+                className={`bg-white dark:bg-slate-900 border rounded-xl p-4 flex flex-col justify-between gap-3 transition shadow-2xs hover:shadow-sm ${
+                  isSelected
+                    ? 'border-blue-500 ring-1 ring-blue-500/30 bg-blue-50/20 dark:bg-blue-950/20'
+                    : 'border-slate-200 dark:border-slate-800'
+                } ${isArchived ? 'opacity-80' : ''}`}
+              >
+                <div className="space-y-2.5">
+                  {/* Top Row: Checkbox + Kode + Status */}
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 cursor-pointer min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectRow(u.id)}
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer w-4 h-4 shrink-0"
+                      />
+                      <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate">
+                        {u.kodeUjian}
+                      </span>
+                    </label>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border shrink-0 ${
+                        isArchived
+                          ? 'bg-slate-500/10 text-slate-500 border-slate-500/20'
+                          : u.status === 'SEDANG_BERJALAN'
+                          ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20'
+                          : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                      }`}
+                    >
+                      {isArchived ? 'Arsip' : u.status}
+                    </span>
+                  </div>
+
+                  {/* Judul & Mapel */}
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
+                      {u.judul}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                      {mapelObj?.nama || '-'}
+                    </p>
+                  </div>
+
+                  {/* Badges */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                        u.modePenilaian === 'POIN_SOAL'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/40'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-white/10'
+                      }`}
+                    >
+                      {u.modePenilaian === 'POIN_SOAL' ? 'Poin Soal' : 'Skala 100'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 inline-flex items-center gap-1">
+                      <Users className="w-3 h-3" />
+                      {u._count?.pesertaUjian ?? 0} Siswa
+                    </span>
+                    {u.maxSoal ? (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border border-indigo-200/60 dark:border-indigo-800/40">
+                        Kuota: {u.minSoal && u.minSoal !== u.maxSoal ? `${u.minSoal}-${u.maxSoal}` : u.maxSoal} Soal
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {/* Jadwal & Durasi */}
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                        <Calendar className="w-3.5 h-3.5" />
+                        {startDt ? startDt.toLocaleDateString('id-ID', { dateStyle: 'medium' }) : '-'}
+                      </span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 text-blue-500" />
+                        {u.durasiMenit} Menit
+                      </span>
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {startDt ? startDt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '--:--'}
+                      {' – '}
+                      {endDt ? endDt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '--:--'} WIB
+                    </div>
+                  </div>
+                </div>
+
+                {/* Action Buttons Admin/Superadmin */}
+                <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    data-ai-action="edit-ujian"
+                    data-ai-ujian-id={u.id}
+                    onClick={() => handleOpenEdit(u)}
+                    className="min-h-[40px] px-2 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/60 text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer touch-manipulation"
+                    title="Edit Pengaturan Tes"
+                  >
+                    <Edit className="w-3.5 h-3.5 shrink-0" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-ai-action="archive-ujian"
+                    data-ai-ujian-id={u.id}
+                    onClick={() => handleArchive(u)}
+                    className="min-h-[40px] px-2 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/60 text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer touch-manipulation"
+                    title={isArchived ? 'Aktifkan Kembali Tes' : 'Arsipkan Tes'}
+                  >
+                    {isArchived ? <ArchiveRestore className="w-3.5 h-3.5 shrink-0" /> : <Archive className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{isArchived ? 'Aktifkan' : 'Arsip'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-ai-action="delete-ujian"
+                    data-ai-ujian-id={u.id}
+                    onClick={() => handleDelete(u)}
+                    className="min-h-[40px] px-2 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800/60 text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer touch-manipulation"
+                    title="Hapus Tes Permanen"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Hapus</span>
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Bottom Pagination & Bulk Actions */}
+      <div className="bg-white/85 dark:bg-slate-900/80 border border-slate-200/80 dark:border-white/10 rounded-2xl overflow-hidden shadow-sm backdrop-blur-xl">
+        <div className="p-3 bg-slate-50/80 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
