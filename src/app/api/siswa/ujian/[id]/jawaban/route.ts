@@ -27,7 +27,12 @@ export async function POST(
         },
       },
       include: {
-        ujian: true,
+        ujian: {
+          select: {
+            durasiMenit: true,
+            waktuSelesai: true,
+          },
+        },
       },
     });
 
@@ -158,30 +163,36 @@ export async function POST(
 
     // 2. Single item autosave (atau heartbeat sinkronisasi waktu jika tanpa soalId)
     if (soalId && (!allowedSoalIds || allowedSoalIds.has(String(soalId)))) {
-      await prisma.jawabanPeserta.upsert({
-        where: {
-          pesertaUjianId_soalId: {
+      await prisma.$transaction([
+        prisma.jawabanPeserta.upsert({
+          where: {
+            pesertaUjianId_soalId: {
+              pesertaUjianId: pesertaUjian.id,
+              soalId,
+            },
+          },
+          update: {
+            jawabanDipilih: jawabanDipilih !== undefined && jawabanDipilih !== null ? String(jawabanDipilih) : undefined,
+            raguRagu: raguRagu !== undefined ? Boolean(raguRagu) : undefined,
+          },
+          create: {
             pesertaUjianId: pesertaUjian.id,
             soalId,
+            jawabanDipilih: jawabanDipilih !== undefined && jawabanDipilih !== null ? String(jawabanDipilih) : '',
+            raguRagu: raguRagu !== undefined ? Boolean(raguRagu) : false,
           },
-        },
-        update: {
-          jawabanDipilih: jawabanDipilih !== undefined && jawabanDipilih !== null ? String(jawabanDipilih) : undefined,
-          raguRagu: raguRagu !== undefined ? Boolean(raguRagu) : undefined,
-        },
-        create: {
-          pesertaUjianId: pesertaUjian.id,
-          soalId,
-          jawabanDipilih: jawabanDipilih !== undefined && jawabanDipilih !== null ? String(jawabanDipilih) : '',
-          raguRagu: raguRagu !== undefined ? Boolean(raguRagu) : false,
-        },
+        }),
+        prisma.pesertaUjian.update({
+          where: { id: pesertaUjian.id },
+          data: { sisaDetik: serverRemainingSeconds },
+        }),
+      ]);
+    } else {
+      await prisma.pesertaUjian.update({
+        where: { id: pesertaUjian.id },
+        data: { sisaDetik: serverRemainingSeconds },
       });
     }
-
-    await prisma.pesertaUjian.update({
-      where: { id: pesertaUjian.id },
-      data: { sisaDetik: serverRemainingSeconds },
-    });
 
     return NextResponse.json({
       success: true,
