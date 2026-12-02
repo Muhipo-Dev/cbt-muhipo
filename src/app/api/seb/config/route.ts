@@ -8,9 +8,11 @@ export async function GET(request: NextRequest) {
     const rawUjianId = searchParams.get('ujianId')?.trim() || '';
     const ujianId = rawUjianId && /^[a-zA-Z0-9_-]{1,64}$/.test(rawUjianId) ? rawUjianId : null;
     
-    // Ambil host dari request headers
-    const host = request.headers.get('host') || 'localhost:4020';
-    const proto = request.headers.get('x-forwarded-proto') || (request.url.startsWith('https') ? 'https' : 'http');
+    // Ambil dan validasi host & proto dari request headers untuk mencegah header/XML injection
+    const rawHost = (request.headers.get('host') || 'localhost:4020').trim();
+    const host = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(rawHost) ? rawHost : 'localhost:4020';
+    const rawProto = (request.headers.get('x-forwarded-proto') || (request.url.startsWith('https') ? 'https' : 'http')).split(',')[0].trim().toLowerCase();
+    const proto = rawProto === 'https' ? 'https' : 'http';
     
     const startUrl = ujianId 
       ? `${proto}://${host}/siswa/ujian/${ujianId}`

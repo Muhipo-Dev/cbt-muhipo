@@ -262,40 +262,14 @@ export async function POST(
     // Urutkan update berdasarkan soalId agar urutan row-lock PostgreSQL selalu deterministik (anti deadlock 40P01)
     const sortedGradeUpdates = [...gradeSummary.updates].sort((a, b) => a.soalId.localeCompare(b.soalId));
 
-    // Simpan seluruh jawaban & skor + status SELESAI dalam SATU transaksi batched (upsert anti P2002 & anti N+1 bottleneck untuk 800+ siswa!)
-    const txOps: any[] = sortedGradeUpdates.map((item) => {
-      const merged = mergedJawabanBySoalId.get(item.soalId);
-      const chosenVal = merged?.jawabanDipilih ?? item.jawabanDipilih ?? '';
-      const raguVal = Boolean(merged?.raguRagu);
-      return prisma.jawabanPeserta.upsert({
+    // Simpan seluruh jawaban & skor + status SELESAI dalam SATU transaksi dengan optimistic guard
+    const finalized = await prisma.$transaction(async (tx) => {
+      // Optimistic status guard: pastikan status masih SEDANG_MENGERJAKAN (mencegah menimpa TERKUNCI atau double-submit)
+      const statusUpdate = await tx.pesertaUjian.updateMany({
         where: {
-          pesertaUjianId_soalId: {
-            pesertaUjianId: pesertaUjian.id,
-            soalId: item.soalId,
-          },
+          id: pesertaUjian.id,
+          status: StatusPeserta.SEDANG_MENGERJAKAN,
         },
-        update: {
-          jawabanDipilih: chosenVal,
-          raguRagu: raguVal,
-          isBenar: item.isBenar,
-          skor: item.skor,
-          ...(item.catatanKoreksi !== undefined ? { catatanKoreksi: item.catatanKoreksi } : {}),
-        },
-        create: {
-          pesertaUjianId: pesertaUjian.id,
-          soalId: item.soalId,
-          jawabanDipilih: chosenVal,
-          raguRagu: raguVal,
-          isBenar: item.isBenar,
-          skor: item.skor,
-          catatanKoreksi: item.catatanKoreksi ?? null,
-        },
-      });
-    });
-
-    txOps.push(
-      prisma.pesertaUjian.update({
-        where: { id: pesertaUjian.id },
         data: {
           status: StatusPeserta.SELESAI,
           waktuSelesai: nowServer,
@@ -305,21 +279,64 @@ export async function POST(
           nilaiTotal,
           isKoreksiSelesai: gradeSummary.isKoreksiSelesai,
         },
-      })
-    );
+      });
 
-    txOps.push(
-      prisma.logAktivitasUjian.create({
+      if (statusUpdate.count === 0) {
+        return false;
+      }
+
+      for (const item of sortedGradeUpdates) {
+        const merged = mergedJawabanBySoalId.get(item.soalId);
+        const chosenVal = merged?.jawabanDipilih ?? item.jawabanDipilih ?? '';
+        const raguVal = Boolean(merged?.raguRagu);
+
+        await tx.jawabanPeserta.upsert({
+          where: {
+            pesertaUjianId_soalId: {
+              pesertaUjianId: pesertaUjian.id,
+              soalId: item.soalId,
+            },
+          },
+          update: {
+            jawabanDipilih: chosenVal,
+            raguRagu: raguVal,
+            isBenar: item.isBenar,
+            skor: item.skor,
+            ...(item.catatanKoreksi !== undefined ? { catatanKoreksi: item.catatanKoreksi } : {}),
+          },
+          create: {
+            pesertaUjianId: pesertaUjian.id,
+            soalId: item.soalId,
+            jawabanDipilih: chosenVal,
+            raguRagu: raguVal,
+            isBenar: item.isBenar,
+            skor: item.skor,
+            catatanKoreksi: item.catatanKoreksi ?? null,
+          },
+        });
+      }
+
+      await tx.logAktivitasUjian.create({
         data: {
           userId: user.userId,
           pesertaUjianId: pesertaUjian.id,
           aktivitas: 'SELESAI_UJIAN',
           detail: `Siswa menyelesaikan ujian. Nilai PG: ${finalNilaiPG}, Nilai Isian/Esai: ${finalNilaiEsai}, Total: ${nilaiTotal}.`,
         },
-      })
-    );
+      });
 
-    await prisma.$transaction(txOps);
+      return true;
+    });
+
+    if (!finalized) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: 'Status ujian telah berubah (terkunci atau sudah diselesaikan). Silakan muat ulang halaman.',
+        },
+        { status: 409 }
+      );
+    }
 
     const canShowScore = Boolean(pesertaUjian.ujian.tampilkanHasil);
 

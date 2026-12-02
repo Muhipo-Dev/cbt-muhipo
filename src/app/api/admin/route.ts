@@ -346,7 +346,16 @@ export async function GET(request: NextRequest) {
             { mataPelajaran: { some: {} } },
           ],
         },
-        include: {
+        select: {
+          id: true,
+          username: true,
+          name: true,
+          role: true,
+          nip: true,
+          jenisKelamin: true,
+          foto: true,
+          createdAt: true,
+          updatedAt: true,
           mataPelajaran: { include: { mataPelajaran: true } },
           guruKelas: { include: { kelas: true } },
         },
@@ -443,6 +452,16 @@ export async function GET(request: NextRequest) {
         user: {
           role: { in: [...ADMIN_AUDIT_ROLES] },
         },
+        NOT: {
+          aktivitas: {
+            in: [
+              'ADMIN_AUDIT:TRACK_ADMIN_NAV',
+              'TRACK_ADMIN_NAV',
+              'ADMIN_AUDIT:LOGOUT',
+              'LOGOUT',
+            ],
+          },
+        },
       };
       const [auditLogs, totalCount] = await Promise.all([
         prisma.logAktivitasUjian.findMany({
@@ -516,11 +535,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === 'TRACK_ADMIN_NAV') {
-      await recordAdminAuditLog({
-        user,
-        action: 'TRACK_ADMIN_NAV',
-        body,
-      });
+      // Navigasi buka menu tidak lagi dicatat ke Log Aktivitas Admin (hanya Tambah, Ubah, Hapus, Login)
       return NextResponse.json({ success: true });
     }
 
@@ -549,9 +564,18 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
       'CREATE_USER',
       'UPDATE_USER',
       'DELETE_USER',
+      'CREATE_GURU',
+      'CREATE_SISWA',
+      'IMPORT_PESERTA_EXCEL',
       'DELETE_ALL_SISWA',
       'BULK_DELETE_SISWA',
       'DELETE_SISWA',
+      'CREATE_KELAS',
+      'UPDATE_KELAS',
+      'DELETE_KELAS',
+      'CREATE_MODUL',
+      'UPDATE_MODUL',
+      'DELETE_MODUL',
       'PERMANENT_DELETE_MAPEL',
       'PERMANENT_DELETE_TOPIK',
       'BULK_PERMANENT_DELETE_MAPEL',
@@ -559,7 +583,6 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
       'EMPTY_TRASH_MAPEL',
       'EMPTY_TRASH_TOPIK',
       'DELETE_UJIAN',
-      'DELETE_KELAS',
     ]);
     if (ADMIN_ONLY_ACTIONS.has(action) && !['SUPERADMIN', 'ADMIN'].includes(user.role)) {
       return NextResponse.json(
@@ -625,6 +648,20 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
         return NextResponse.json({ success: false, message: 'ID peserta wajib disertakan.' }, { status: 400 });
       }
 
+      const targetSiswa = await prisma.user.findUnique({
+        where: { id },
+        select: { id: true, role: true },
+      });
+      if (!targetSiswa) {
+        return NextResponse.json({ success: false, message: 'Data peserta tidak ditemukan.' }, { status: 404 });
+      }
+      if (targetSiswa.role !== 'SISWA') {
+        return NextResponse.json(
+          { success: false, message: 'Forbidden: Aksi UPDATE_SISWA hanya boleh mengubah akun SISWA.' },
+          { status: 403 }
+        );
+      }
+
       const updateData: any = {
         name: name?.trim(),
         username: username?.trim(),
@@ -643,6 +680,18 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
       const updated = await prisma.user.update({
         where: { id },
         data: updateData,
+        select: {
+          id: true,
+          username: true,
+          name: true,
+          role: true,
+          nomorPeserta: true,
+          kelasId: true,
+          ruangUjian: true,
+          sesiUjian: true,
+          jenisKelamin: true,
+          updatedAt: true,
+        },
       });
 
       return NextResponse.json({ success: true, message: 'Data peserta berhasil diperbarui', data: updated });
@@ -689,7 +738,8 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
     if (action === 'IMPORT_PESERTA_EXCEL') {
       const { rows, mergeMode = 'REPLACE_MERGE' } = body;
       // mergeMode:
-      // 'REPLACE_MERGE' (default) -> update pengguna duplikat dengan data terbaru
+      // 'REPLACE_MERGE' (default) -> smart merge: update pengguna duplikat hanya pada kolom yang diisi (tidak menimpa ruang/sesi/gender/password dengan default kosong)
+      // 'UPDATE_PASSWORD_ONLY' -> khusus ganti password peserta yang sudah terdaftar tanpa mengubah profil/kelas/group/relasi ujian
       // 'SKIP_DUPLICATE' -> lewati pengguna jika sudah ada, hanya tambahkan yang baru
       if (!Array.isArray(rows) || rows.length === 0) {
         return NextResponse.json({ success: false, message: 'Data baris Excel kosong.' }, { status: 400 });
@@ -698,10 +748,34 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
       let insertedCount = 0;
       let updatedCount = 0;
       let skippedCount = 0;
+      let protectedCount = 0;
 
       const kelasCache = new Map<string, string>();
       const existingKelas = await prisma.kelas.findMany();
       existingKelas.forEach((k) => kelasCache.set(k.nama.toUpperCase().trim(), k.id));
+
+      // Batch-load semua user untuk lookup O(1) case-insensitive & proteksi akun non-SISWA (ADMIN/GURU/PROKTOR)
+      const allUsers = await prisma.user.findMany({
+        select: {
+          id: true,
+          username: true,
+          role: true,
+          name: true,
+          plainPassword: true,
+          nomorPeserta: true,
+          group: true,
+          kelasId: true,
+          ruangUjian: true,
+          sesiUjian: true,
+          jenisKelamin: true,
+        },
+      });
+      const existingUserMap = new Map<string, (typeof allUsers)[number]>();
+      for (const u of allUsers) {
+        if (u.username) {
+          existingUserMap.set(u.username.trim().toLowerCase(), u);
+        }
+      }
 
       // Helper pembersih & normalisasi karakter simbol (petik tunggal/ganda, whitespace unicode, zero-width)
       const sanitizeImportText = (val: any, opts?: { isUsername?: boolean; isPassword?: boolean; fallback?: string }): string => {
@@ -711,9 +785,13 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
         str = str.replace(/[\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]/g, ' ');
         str = str.replace(/[\u200B-\u200D]/g, '');
 
-        if (!opts?.isPassword) {
-          str = str.trim();
+        if (opts?.isPassword) {
+          // Untuk password, hanya trim spasi terluar tanpa mengubah karakter simbol/petik di dalam password
+          const trimmedPwd = str.trim();
+          return trimmedPwd || (opts?.fallback || '');
         }
+
+        str = str.trim();
 
         if (opts?.isUsername) {
           // Buang petik tunggal/ganda pembungkus terluar (artefak sel Excel teks seperti '12345),
@@ -743,107 +821,178 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
 
       for (const row of processedRows) {
         const username = sanitizeImportText(row.username || row.Username || row.id || row.ID || '', { isUsername: true });
-        const rawPassword = sanitizeImportText(row.password || row.Password, { isPassword: true, fallback: '123456' });
-        const name = sanitizeImportText(row.name || row.Nama || row['Nama Lengkap'] || row['Nama Peserta'] || row['Nama Siswa'], { fallback: 'Peserta' });
-        const nomorPeserta = sanitizeImportText(row.nomorPeserta || row['No Peserta'] || row['Nomor Peserta'] || username, { isUsername: true, fallback: username });
-        
-        // Format Kolom: Kelas & Group (Tetap pertahankan simbol pemisah kelas seperti X-MIPA 1, XI-IPS-2)
-        const rawKelas = sanitizeImportText(row.kelas || row.Kelas || '');
-        const rawGroup = sanitizeImportText(row.group || row.Group || row.grup || row.Grup || '');
-        const kelasTingkatStr = rawKelas || rawGroup || 'X';
-        const groupStr = rawGroup || rawKelas || 'Umum';
-        
-        let tingkatNum = 10;
-        const upperKelas = kelasTingkatStr.toUpperCase();
-        if (upperKelas === 'X' || upperKelas === '10' || upperKelas.startsWith('10') || upperKelas.startsWith('X-') || upperKelas.startsWith('X ')) {
-          tingkatNum = 10;
-        } else if (upperKelas === 'XI' || upperKelas === '11' || upperKelas.startsWith('11') || upperKelas.startsWith('XI-') || upperKelas.startsWith('XI ')) {
-          tingkatNum = 11;
-        } else if (upperKelas === 'XII' || upperKelas === '12' || upperKelas.startsWith('12') || upperKelas.startsWith('XII-') || upperKelas.startsWith('XII ')) {
-          tingkatNum = 12;
-        } else {
-          const m = (rawKelas + ' ' + rawGroup).match(/\d+/);
-          if (m && [10, 11, 12].includes(parseInt(m[0]))) {
-            tingkatNum = parseInt(m[0]);
-          }
-        }
-
-        const kelasNama = groupStr || (rawKelas ? `Kelas ${rawKelas}` : 'Umum');
-        const ruangUjian = row.ruang || row['Ruang Ujian'] || row.Ruang ? String(row.ruang || row['Ruang Ujian'] || row.Ruang).trim() : 'Ruang 1';
-        const sesiUjian = Number(row.sesi || row['Sesi Ujian'] || row.Sesi || 1) || 1;
-        const jenisKelamin = String(row.gender || row['Jenis Kelamin'] || row.jk || 'L').toUpperCase().startsWith('P') ? 'P' : 'L';
-
         if (!username) continue;
 
-        let kelasId = kelasCache.get(kelasNama.toUpperCase());
-        if (!kelasId) {
-          const newKelas = await prisma.kelas.upsert({
-            where: { nama: kelasNama },
-            update: { tingkat: tingkatNum },
-            create: {
-              nama: kelasNama,
-              tingkat: tingkatNum,
-              jurusan: kelasNama.toUpperCase().includes('IPS') ? 'IPS' : kelasNama.toUpperCase().includes('MIPA') ? 'MIPA' : 'Umum',
-            },
-          });
-          kelasId = newKelas.id;
-          kelasCache.set(kelasNama.toUpperCase(), kelasId);
+        const existingUser = existingUserMap.get(username.toLowerCase());
+
+        // Proteksi SAST: Jangan pernah menimpa akun ADMIN / GURU / PROKTOR melalui import peserta
+        if (existingUser && existingUser.role !== 'SISWA') {
+          protectedCount++;
+          continue;
         }
 
-        const hashedPassword = await bcrypt.hash(rawPassword, 10);
+        const rawPasswordProvided = sanitizeImportText(row.password ?? row.Password, { isPassword: true });
+        const rawNameProvided = sanitizeImportText(
+          row.name ?? row.Nama ?? row['Nama Lengkap'] ?? row['Nama Peserta'] ?? row['Nama Siswa']
+        );
+        const rawNomorPesertaProvided = sanitizeImportText(
+          row.nomorPeserta ?? row['No Peserta'] ?? row['Nomor Peserta'],
+          { isUsername: true }
+        );
+        const rawKelas = sanitizeImportText(row.kelas ?? row.Kelas ?? '');
+        const rawGroup = sanitizeImportText(row.group ?? row.Group ?? row.grup ?? row.Grup ?? '');
+        const rawRuangProvided = row.ruang ?? row['Ruang Ujian'] ?? row.Ruang;
+        const rawSesiProvided = row.sesi ?? row['Sesi Ujian'] ?? row.Sesi;
+        const rawGenderProvided = row.gender ?? row['Jenis Kelamin'] ?? row.jk;
 
-        const existingUser = await prisma.user.findFirst({
-          where: {
-            username,
-          },
-        });
+        // MODE 1: SKIP_DUPLICATE
+        if (existingUser && mergeMode === 'SKIP_DUPLICATE') {
+          skippedCount++;
+          continue;
+        }
 
-        if (existingUser) {
-          if (mergeMode === 'SKIP_DUPLICATE') {
+        // MODE 2: UPDATE_PASSWORD_ONLY (Khusus ganti password peserta lama tanpa ubah profil/kelas/group/relasi)
+        if (mergeMode === 'UPDATE_PASSWORD_ONLY') {
+          if (!existingUser || !rawPasswordProvided) {
             skippedCount++;
             continue;
           }
+          if (existingUser.plainPassword !== rawPasswordProvided) {
+            const hashedPassword = await bcrypt.hash(rawPasswordProvided, 10);
+            await prisma.user.update({
+              where: { id: existingUser.id },
+              data: {
+                password: hashedPassword,
+                plainPassword: rawPasswordProvided,
+              },
+            });
+            existingUser.plainPassword = rawPasswordProvided;
+            updatedCount++;
+          } else {
+            skippedCount++;
+          }
+          continue;
+        }
 
-          // REPLACE_MERGE: Timpa/update data pengguna yang duplikat dengan data terbaru dari Excel
-          await prisma.user.update({
-            where: { id: existingUser.id },
-            data: {
-              name,
-              password: hashedPassword,
-              plainPassword: rawPassword,
-              nomorPeserta: nomorPeserta || existingUser.nomorPeserta,
-              group: groupStr,
-              kelasId,
-              ruangUjian,
-              sesiUjian,
-              jenisKelamin,
-            },
-          });
-          updatedCount++;
+        // Helper resolve kelasId jika kelas/group diisi (atau untuk user baru)
+        const resolveKelasId = async (kelasStr: string, groupStrVal: string) => {
+          const kelasTingkatStr = kelasStr || groupStrVal || 'X';
+          const finalGroupStr = groupStrVal || kelasStr || 'Umum';
+          let tingkatNum = 10;
+          const upperKelas = kelasTingkatStr.toUpperCase();
+          if (upperKelas === 'X' || upperKelas === '10' || upperKelas.startsWith('10') || upperKelas.startsWith('X-') || upperKelas.startsWith('X ')) {
+            tingkatNum = 10;
+          } else if (upperKelas === 'XI' || upperKelas === '11' || upperKelas.startsWith('11') || upperKelas.startsWith('XI-') || upperKelas.startsWith('XI ')) {
+            tingkatNum = 11;
+          } else if (upperKelas === 'XII' || upperKelas === '12' || upperKelas.startsWith('12') || upperKelas.startsWith('XII-') || upperKelas.startsWith('XII ')) {
+            tingkatNum = 12;
+          } else {
+            const m = (kelasStr + ' ' + groupStrVal).match(/\d+/);
+            if (m && [10, 11, 12].includes(parseInt(m[0]))) {
+              tingkatNum = parseInt(m[0]);
+            }
+          }
+
+          const kelasNama = finalGroupStr || (kelasStr ? `Kelas ${kelasStr}` : 'Umum');
+          let kId = kelasCache.get(kelasNama.toUpperCase());
+          if (!kId) {
+            const newKelas = await prisma.kelas.upsert({
+              where: { nama: kelasNama },
+              update: { tingkat: tingkatNum },
+              create: {
+                nama: kelasNama,
+                tingkat: tingkatNum,
+                jurusan: kelasNama.toUpperCase().includes('IPS') ? 'IPS' : kelasNama.toUpperCase().includes('MIPA') ? 'MIPA' : 'Umum',
+              },
+            });
+            kId = newKelas.id;
+            kelasCache.set(kelasNama.toUpperCase(), kId);
+          }
+          return { kelasId: kId, groupStr: finalGroupStr };
+        };
+
+        if (existingUser) {
+          // MODE 3: REPLACE_MERGE (Smart Merge: hanya update kolom yang diisi di Excel, pertahankan data lama yang tidak diisi)
+          const updateData: any = {};
+
+          if (rawNameProvided) {
+            updateData.name = rawNameProvided;
+          }
+          if (rawPasswordProvided && existingUser.plainPassword !== rawPasswordProvided) {
+            updateData.password = await bcrypt.hash(rawPasswordProvided, 10);
+            updateData.plainPassword = rawPasswordProvided;
+          }
+          if (rawNomorPesertaProvided) {
+            updateData.nomorPeserta = rawNomorPesertaProvided;
+          }
+          if (rawKelas || rawGroup) {
+            const resolved = await resolveKelasId(rawKelas, rawGroup);
+            updateData.kelasId = resolved.kelasId;
+            updateData.group = resolved.groupStr;
+          }
+          if (rawRuangProvided !== undefined && rawRuangProvided !== null && String(rawRuangProvided).trim() !== '') {
+            updateData.ruangUjian = String(rawRuangProvided).trim();
+          }
+          if (rawSesiProvided !== undefined && rawSesiProvided !== null && Number(rawSesiProvided) > 0) {
+            updateData.sesiUjian = Number(rawSesiProvided);
+          }
+          if (rawGenderProvided !== undefined && rawGenderProvided !== null && String(rawGenderProvided).trim() !== '') {
+            updateData.jenisKelamin = String(rawGenderProvided).toUpperCase().startsWith('P') ? 'P' : 'L';
+          }
+
+          if (Object.keys(updateData).length > 0) {
+            await prisma.user.update({
+              where: { id: existingUser.id },
+              data: updateData,
+            });
+            if (updateData.plainPassword) {
+              existingUser.plainPassword = updateData.plainPassword;
+            }
+            updatedCount++;
+          } else {
+            skippedCount++;
+          }
         } else {
-          await prisma.user.create({
+          // User benar-benar baru
+          const finalPassword = rawPasswordProvided || '123456';
+          const hashedPassword = await bcrypt.hash(finalPassword, 10);
+          const finalName = rawNameProvided || 'Peserta';
+          const finalNomorPeserta = rawNomorPesertaProvided || username;
+          const resolved = await resolveKelasId(rawKelas, rawGroup);
+          const ruangUjian = rawRuangProvided ? String(rawRuangProvided).trim() : 'Ruang 1';
+          const sesiUjian = Number(rawSesiProvided || 1) || 1;
+          const jenisKelamin = String(rawGenderProvided || 'L').toUpperCase().startsWith('P') ? 'P' : 'L';
+
+          const created = await prisma.user.create({
             data: {
               username,
               password: hashedPassword,
-              plainPassword: rawPassword,
-              name,
+              plainPassword: finalPassword,
+              name: finalName,
               role: 'SISWA',
-              nomorPeserta: nomorPeserta || null,
-              group: groupStr,
-              kelasId,
+              nomorPeserta: finalNomorPeserta || null,
+              group: resolved.groupStr,
+              kelasId: resolved.kelasId,
               ruangUjian,
               sesiUjian,
               jenisKelamin,
             },
           });
+          existingUserMap.set(username.toLowerCase(), created as any);
           insertedCount++;
         }
       }
 
       const duplicateFileDetected = rows.length - processedRows.length;
-      let infoMsg = `Import selesai! ${insertedCount} peserta baru didaftarkan, ${updatedCount} data peserta diperbarui (merge/replace).`;
+      let infoMsg =
+        mergeMode === 'UPDATE_PASSWORD_ONLY'
+          ? `Ganti password massal selesai! ${updatedCount} password peserta berhasil diperbarui.`
+          : `Import selesai! ${insertedCount} peserta baru didaftarkan, ${updatedCount} data peserta diperbarui (merge/replace).`;
       if (skippedCount > 0) {
-        infoMsg += ` ${skippedCount} peserta duplikat dilewati.`;
+        infoMsg += ` ${skippedCount} baris dilewati (duplikat / tidak ada perubahan).`;
+      }
+      if (protectedCount > 0) {
+        infoMsg += ` ${protectedCount} akun non-siswa (Admin/Guru) dilindungi dan tidak ditimpa.`;
       }
       if (duplicateFileDetected > 0) {
         infoMsg += ` (${duplicateFileDetected} duplikasi internal baris file Excel diselesaikan dengan mengambil entri terbaru).`;
@@ -856,6 +1005,7 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
           insertedCount,
           updatedCount,
           skippedCount,
+          protectedCount,
           duplicateFileDetected,
         },
       });
@@ -1808,6 +1958,26 @@ async function handleAdminPostAction(user: any, body: any): Promise<NextResponse
       const targetId = userId || id;
       if (!targetId || typeof targetId !== 'string') {
         return NextResponse.json({ success: false, message: 'ID pengguna wajib disertakan.' }, { status: 400 });
+      }
+      const targetUser = await prisma.user.findUnique({
+        where: { id: targetId },
+        select: { id: true, role: true },
+      });
+      if (!targetUser) {
+        return NextResponse.json({ success: false, message: 'Pengguna tidak ditemukan.' }, { status: 404 });
+      }
+      // Validasi hierarki RBAC agar GURU/PROKTOR tidak bisa mereset ADMIN/SUPERADMIN
+      if (!['SUPERADMIN', 'ADMIN'].includes(user.role) && targetUser.role !== 'SISWA') {
+        return NextResponse.json(
+          { success: false, message: 'Forbidden: Anda hanya diperbolehkan mereset kata sandi akun SISWA.' },
+          { status: 403 }
+        );
+      }
+      if (user.role === 'ADMIN' && targetUser.role === 'SUPERADMIN') {
+        return NextResponse.json(
+          { success: false, message: 'Forbidden: Admin tidak dapat mereset kata sandi Superadmin.' },
+          { status: 403 }
+        );
       }
       const pass = (newPassword || '123456').trim();
       const defaultPassword = await bcrypt.hash(pass, 10);

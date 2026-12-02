@@ -213,15 +213,21 @@ class WaitingRoomManager {
     }
 
     // 3. Sistem sedang lonjakan beban / antrean penuh -> Masukkan ke Waiting Queue
-    let existingIndex = token
-      ? this.waitingQueue.findIndex((s) => s.token === token)
+    const safeToken = token && typeof token === 'string' && token.length <= 128 ? token : undefined;
+    let existingIndex = safeToken
+      ? this.waitingQueue.findIndex((s) => s.token === safeToken)
       : -1;
-    let slotToken = token;
+    let slotToken = safeToken;
 
     if (existingIndex >= 0) {
       this.waitingQueue[existingIndex].lastActive = now;
     } else {
-      slotToken = token || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2) + Date.now().toString(36));
+      // Batasi ukuran antrean maksimal agar tidak terjadi memory exhaustion saat flood
+      const MAX_QUEUE_SIZE = 5000;
+      if (this.waitingQueue.length >= MAX_QUEUE_SIZE) {
+        this.waitingQueue.shift();
+      }
+      slotToken = safeToken || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2) + Date.now().toString(36));
       this.waitingQueue.push({
         token: slotToken,
         ip: ip || 'unknown',

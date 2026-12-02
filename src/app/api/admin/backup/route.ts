@@ -203,7 +203,20 @@ export async function GET(request: NextRequest) {
           mataPelajaran: true,
           pesertaUjian: {
             include: {
-              siswa: { include: { kelas: true } },
+              siswa: {
+                select: {
+                  id: true,
+                  username: true,
+                  name: true,
+                  role: true,
+                  nomorPeserta: true,
+                  ruangUjian: true,
+                  sesiUjian: true,
+                  group: true,
+                  kelasId: true,
+                  kelas: true,
+                },
+              },
               jawabanPeserta: true,
             },
           },
@@ -263,7 +276,20 @@ export async function GET(request: NextRequest) {
           mataPelajaran: true,
           pesertaUjian: {
             include: {
-              siswa: { include: { kelas: true } },
+              siswa: {
+                select: {
+                  id: true,
+                  username: true,
+                  name: true,
+                  role: true,
+                  nomorPeserta: true,
+                  ruangUjian: true,
+                  sesiUjian: true,
+                  group: true,
+                  kelasId: true,
+                  kelas: true,
+                },
+              },
             },
           },
         },
@@ -298,6 +324,21 @@ export async function GET(request: NextRequest) {
         data: exportRows,
         total: exportRows.length,
       });
+    }
+
+    // Tolak tipe backup tidak dikenali agar tidak fallthrough ke Full Database Backup
+    if (type !== 'full') {
+      return NextResponse.json(
+        { success: false, message: `Tipe backup tidak dikenali: "${type}".` },
+        { status: 400 }
+      );
+    }
+
+    if (!['SUPERADMIN', 'ADMIN'].includes(user.role)) {
+      return NextResponse.json(
+        { success: false, message: 'Forbidden: Hanya Superadmin / Admin yang berhak mengunduh Full Database Backup.' },
+        { status: 403 }
+      );
     }
 
     // FULL DATABASE BACKUP JSON

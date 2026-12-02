@@ -2,6 +2,10 @@ import { SignJWT, jwtVerify } from 'jose';
 import bcrypt from 'bcryptjs';
 import { cookies } from 'next/headers';
 
+if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
+  console.error('[SECURITY WARNING] JWT_SECRET environment variable is not set in production! Set a strong random JWT_SECRET immediately.');
+}
+
 const SECRET_KEY = new TextEncoder().encode(
   process.env.JWT_SECRET || 'cbt-muhipo-default-fallback-secret-2026'
 );
@@ -22,9 +26,12 @@ export async function hashPassword(password: string): Promise<string> {
 
 export async function comparePassword(password: string, hashedOrPlain: string): Promise<boolean> {
   if (!password || !hashedOrPlain) return false;
-  // If stored password matches directly
-  if (password === hashedOrPlain) return true;
-  // If stored password is a bcrypt hash
+  const isBcryptHash = /^\$2[aby]\$\d{2}\$/.test(hashedOrPlain);
+  // Only allow direct plaintext comparison for legacy non-bcrypt stored passwords.
+  // Never allow submitting a leaked bcrypt hash string as the password.
+  if (!isBcryptHash) {
+    return password === hashedOrPlain;
+  }
   try {
     return await bcrypt.compare(password, hashedOrPlain);
   } catch {

@@ -71,6 +71,19 @@ export async function POST(
       pesertaStatus: pesertaUjian.status,
     });
 
+    // Tolak penyimpanan jawaban jika waktu ujian otoritatif server sudah habis
+    if (serverRemainingSeconds <= 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          isTimeUp: true,
+          sisaDetik: 0,
+          message: 'Waktu ujian telah habis. Jawaban tidak dapat diubah lagi.',
+        },
+        { status: 400 }
+      );
+    }
+
     // Validasi daftar soal milik peserta ini agar soalId yang tidak valid/lintas ujian tidak masuk DB (anti P2003 & IDOR soal)
     let allowedSoalIds: Set<string> | null = null;
     if (pesertaUjian.urutanSoalIds) {

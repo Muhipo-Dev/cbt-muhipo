@@ -213,12 +213,12 @@ class CBTSecurityAudio {
   }
 
   /**
-   * Nada Alarm Peringatan Pelanggaran Volume Tinggi (Diputar Paksa Keras agar Terdengar Pengawas + Getar Haptic)
+   * Nada Alarm Peringatan Institusional Volume Nyaring & Jernih (Terdengar Jelas oleh Pengawas Ruang, Tidak Melengking/Mengganggu)
    */
   public playWarningBuzzer() {
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate([300, 100, 300, 100, 450]);
+        navigator.vibrate([220, 90, 220]);
       }
       this.unlockAudio();
       if (!this.audioCtx) return;
@@ -229,52 +229,54 @@ class CBTSecurityAudio {
 
       const now = this.audioCtx.currentTime;
 
-      // Gunakan DynamicsCompressor agar volume maksimal (gain 1.0) terdengar sangat nyaring & jelas tanpa distorsi pecah
+      // DynamicsCompressor agar volume tetap nyaring & jelas terdengar pengawas ruangan tanpa distorsi/melengking
       const masterGain = this.audioCtx.createGain();
-      masterGain.gain.setValueAtTime(1.0, now);
+      masterGain.gain.setValueAtTime(0.9, now);
 
       const compressor = this.audioCtx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-6, now);
-      compressor.knee.setValueAtTime(12, now);
-      compressor.ratio.setValueAtTime(12, now);
-      compressor.attack.setValueAtTime(0.003, now);
-      compressor.release.setValueAtTime(0.15, now);
+      compressor.threshold.setValueAtTime(-8, now);
+      compressor.knee.setValueAtTime(14, now);
+      compressor.ratio.setValueAtTime(10, now);
+      compressor.attack.setValueAtTime(0.005, now);
+      compressor.release.setValueAtTime(0.18, now);
 
       masterGain.connect(compressor);
       compressor.connect(this.audioCtx.destination);
 
-      // 3 siklus sirine peringatan tegas & nyaring (frekuensi tinggi 980Hz - 1480Hz) agar langsung terdengar pengawas ruangan
+      // 3 nada lonceng peringatan institusional yang tegas & jernih (A5 -> C6 -> A5)
       [
-        { offset: 0, freqStart: 1320, freqEnd: 980, dur: 0.28 },
-        { offset: 0.34, freqStart: 1480, freqEnd: 1046.5, dur: 0.28 },
-        { offset: 0.68, freqStart: 1320, freqEnd: 880, dur: 0.36 },
-      ].forEach(({ offset, freqStart, freqEnd, dur }) => {
+        { offset: 0, freq: 880, dur: 0.24 },
+        { offset: 0.28, freq: 1046.5, dur: 0.24 },
+        { offset: 0.56, freq: 880, dur: 0.3 },
+      ].forEach(({ offset, freq, dur }) => {
         const oscMain = this.audioCtx!.createOscillator();
-        const oscSub = this.audioCtx!.createOscillator();
-        const gain = this.audioCtx!.createGain();
+        const oscHarmonic = this.audioCtx!.createOscillator();
+        const gainMain = this.audioCtx!.createGain();
+        const gainHarmonic = this.audioCtx!.createGain();
 
-        oscMain.type = 'sawtooth';
-        oscSub.type = 'square';
+        oscMain.type = 'triangle';
+        oscHarmonic.type = 'sine';
 
-        oscMain.frequency.setValueAtTime(freqStart, now + offset);
-        oscMain.frequency.linearRampToValueAtTime(freqEnd, now + offset + dur);
+        oscMain.frequency.setValueAtTime(freq, now + offset);
+        oscHarmonic.frequency.setValueAtTime(freq * 1.5, now + offset);
 
-        oscSub.frequency.setValueAtTime(freqStart * 0.5, now + offset);
-        oscSub.frequency.linearRampToValueAtTime(freqEnd * 0.5, now + offset + dur);
+        gainMain.gain.setValueAtTime(0.001, now + offset);
+        gainMain.gain.linearRampToValueAtTime(0.85, now + offset + 0.015);
+        gainMain.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
 
-        gain.gain.setValueAtTime(0.01, now + offset);
-        gain.gain.linearRampToValueAtTime(1.0, now + offset + 0.02);
-        gain.gain.setValueAtTime(1.0, now + offset + dur - 0.04);
-        gain.gain.exponentialRampToValueAtTime(0.01, now + offset + dur);
+        gainHarmonic.gain.setValueAtTime(0.001, now + offset);
+        gainHarmonic.gain.linearRampToValueAtTime(0.28, now + offset + 0.015);
+        gainHarmonic.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
 
-        oscMain.connect(gain);
-        oscSub.connect(gain);
-        gain.connect(masterGain);
+        oscMain.connect(gainMain);
+        oscHarmonic.connect(gainHarmonic);
+        gainMain.connect(masterGain);
+        gainHarmonic.connect(masterGain);
 
         oscMain.start(now + offset);
-        oscSub.start(now + offset);
+        oscHarmonic.start(now + offset);
         oscMain.stop(now + offset + dur + 0.02);
-        oscSub.stop(now + offset + dur + 0.02);
+        oscHarmonic.stop(now + offset + dur + 0.02);
       });
     } catch (e) {
       console.warn('Audio buzzer warning error:', e);
@@ -377,34 +379,34 @@ class CBTSecurityAudio {
   }
 
   /**
-   * Suara Peringatan Pelanggaran Bahasa Indonesia Institusional (Baku, Sopan, Berwibawa untuk Siswa SMA)
+   * Suara Peringatan Pelanggaran Bahasa Indonesia Institusional (Singkat, Jelas, Baku)
    */
   public speakWarning(
-    text = 'Perhatian. Sistem mendeteksi Anda meninggalkan lembar ujian. Mohon tetap berada pada halaman ujian demi menjaga integritas akademik.'
+    text = 'Perhatian. Peserta terdeteksi keluar dari halaman ujian. Harap segera kembali ke lembar ujian.'
   ) {
-    this.speakUtterance(text, 0.96, 0.98);
+    this.speakUtterance(text, 0.94, 0.98);
   }
 
   /**
-   * Suara Konfirmasi Penyelesaian Ujian (Nada Chime + Pesan Suara Apresiatif Institusional)
+   * Suara Konfirmasi Penyelesaian Ujian (Nada Chime + Pesan Suara Singkat & Baku)
    */
   public speakSuccess(
-    text = 'Pelaksanaan ujian telah selesai dan seluruh jawaban Anda berhasil tersimpan. Terima kasih atas kejujuran dan ketertiban Anda.'
+    text = 'Ujian selesai. Jawaban Anda telah tersimpan. Terima kasih.'
   ) {
     this.playCompletionChime();
     setTimeout(() => {
-      this.speakUtterance(text, 0.95, 1.0);
+      this.speakUtterance(text, 0.94, 1.0);
     }, 460);
   }
 
   /**
-   * Peringatan Lengkap Pelanggaran (Nada Alarm Volume Tinggi + Pesan Suara Institusional)
+   * Peringatan Lengkap Pelanggaran (Nada Lonceng Institusional Nyaring + Pesan Suara Baku)
    */
   public triggerFullWarning(pesanVoice?: string) {
     this.playWarningBuzzer();
     setTimeout(() => {
       this.speakWarning(pesanVoice);
-    }, 1050);
+    }, 920);
   }
 }
 
@@ -638,11 +640,8 @@ export function setupExamKeyboardLockdown(
       return false;
     }
 
-    // 5b. Anti-Screenshot Shortcuts (PrintScreen, Win+Shift+S, Cmd+Shift+3/4/5)
+    // 5b. Anti-Screenshot Shortcuts (Win+Shift+S, Cmd+Shift+3/4/5 — PrintScreen ditangani oleh setupAntiScreenshotAndRecording agar tidak double/triple fire)
     if (
-      e.key === 'PrintScreen' ||
-      e.code === 'PrintScreen' ||
-      e.keyCode === 44 ||
       ((isCmd || isCtrl) && e.shiftKey && ['3', '4', '5', 's', 'S'].includes(e.key)) ||
       (isCmd && isCtrl && e.shiftKey && ['3', '4', '5'].includes(e.key))
     ) {

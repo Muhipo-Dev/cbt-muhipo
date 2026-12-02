@@ -879,10 +879,10 @@ export function evaluateExamSubmissionItems(params: {
     nilaiMaksimal = 100.0,
     nilaiMinimal = 0.0,
     preserveManualEssayScores = false,
-    modePenilaian = 'SKALA_100',
+    modePenilaian = 'POIN_SOAL',
   } = params;
 
-  const isPoinSoalMode = String(modePenilaian || 'SKALA_100').toUpperCase() === 'POIN_SOAL';
+  const isPoinSoalMode = String(modePenilaian || 'POIN_SOAL').toUpperCase() === 'POIN_SOAL';
 
   const jawabanMap = new Map(jawabanList.map((j) => [j.soalId, j]));
 
@@ -905,13 +905,11 @@ export function evaluateExamSubmissionItems(params: {
 
     if (tipe === 'PG' || tipe === 'BENAR_SALAH') {
       const opsiList = soal.opsiJawaban || [];
-      const validOpsiIds = new Set(opsiList.map((o) => o.id));
       const trimmedChosen = String(chosenText || '').trim();
-      const isOrphanChoice = Boolean(trimmedChosen && opsiList.length > 0 && !validOpsiIds.has(trimmedChosen));
 
-      const isBenar = isOrphanChoice
-        ? isPoinSoalMode
-        : Boolean(trimmedChosen && opsiList.some((o) => o.isBenar && o.id === trimmedChosen));
+      const isBenar = Boolean(
+        trimmedChosen && opsiList.some((o) => o.isBenar && o.id === trimmedChosen)
+      );
       const skor = isBenar ? bobot : 0;
       rawEarnedPilihan += skor;
 
@@ -922,9 +920,6 @@ export function evaluateExamSubmissionItems(params: {
         tipeSoal: tipe,
         isBenar,
         skor,
-        ...(isOrphanChoice && isPoinSoalMode
-          ? { catatanKoreksi: 'Penyesuaian sistem: jawaban pilihan sudah masuk sebelum opsi diedit (1.0 poin).' }
-          : {}),
       });
     } else if (tipe === 'PG_KOMPLEKS') {
       let chosenIds: string[] = [];
@@ -934,19 +929,11 @@ export function evaluateExamSubmissionItems(params: {
         chosenIds = [];
       }
       const opsiList = soal.opsiJawaban || [];
-      const validOpsiIds = new Set(opsiList.map((o) => o.id));
       const cleanChosenIds = Array.isArray(chosenIds)
         ? chosenIds.map((id) => String(id).trim()).filter(Boolean)
         : [];
-      const isOrphanChoice =
-        cleanChosenIds.length > 0 &&
-        opsiList.length > 0 &&
-        cleanChosenIds.some((id) => !validOpsiIds.has(id));
 
-      const res =
-        isOrphanChoice && isPoinSoalMode
-          ? { isBenar: true, skor: bobot }
-          : matchPGKompleks(cleanChosenIds, opsiList, bobot);
+      const res = matchPGKompleks(cleanChosenIds, opsiList, bobot);
       rawEarnedPilihan += res.skor;
 
       updates.push({
@@ -956,30 +943,11 @@ export function evaluateExamSubmissionItems(params: {
         tipeSoal: tipe,
         isBenar: res.isBenar,
         skor: res.skor,
-        ...(isOrphanChoice && isPoinSoalMode
-          ? { catatanKoreksi: 'Penyesuaian sistem: jawaban pilihan sudah masuk sebelum opsi diedit (1.0 poin).' }
-          : {}),
       });
     } else if (tipe === 'BENAR_SALAH_KOMPLEKS') {
       const opsiList = soal.opsiJawaban || [];
-      const validOpsiIds = new Set(opsiList.map((o) => o.id));
-      let isOrphanChoice = false;
-      if (chosenText && opsiList.length > 0) {
-        try {
-          const parsed = JSON.parse(chosenText);
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            const keys = Object.keys(parsed);
-            isOrphanChoice = keys.length > 0 && keys.some((k) => !validOpsiIds.has(k));
-          }
-        } catch {
-          isOrphanChoice = false;
-        }
-      }
 
-      const res =
-        isOrphanChoice && isPoinSoalMode
-          ? { isBenar: true, skor: bobot }
-          : matchBenarSalahKompleks(chosenText || undefined, opsiList, bobot);
+      const res = matchBenarSalahKompleks(chosenText || undefined, opsiList, bobot);
       rawEarnedPilihan += res.skor;
 
       updates.push({
@@ -989,9 +957,6 @@ export function evaluateExamSubmissionItems(params: {
         tipeSoal: tipe,
         isBenar: res.isBenar,
         skor: res.skor,
-        ...(isOrphanChoice && isPoinSoalMode
-          ? { catatanKoreksi: 'Penyesuaian sistem: jawaban pilihan sudah masuk sebelum opsi diedit (1.0 poin).' }
-          : {}),
       });
     } else if (tipe === 'MENJODOHKAN') {
       const res = matchMenjodohkan(chosenText || undefined, soal.matchingData || undefined, bobot);
@@ -1007,7 +972,8 @@ export function evaluateExamSubmissionItems(params: {
       });
     } else if (tipe === 'ISIAN') {
       if (preserveManualEssayScores && existingJ && typeof existingJ.skor === 'number') {
-        const manualSkor = Math.max(0, Math.min(bobot, Number(existingJ.skor)));
+        const maxManualBobot = Number(soal.bobot) > 0 ? Number(soal.bobot) : bobot;
+        const manualSkor = Math.max(0, Math.min(maxManualBobot, Number(existingJ.skor)));
         rawEarnedTulisan += manualSkor;
         updates.push({
           soalId: soal.id,
@@ -1050,7 +1016,8 @@ export function evaluateExamSubmissionItems(params: {
     } else if (tipe === 'ESAI') {
       const hasKey = Boolean(stripHtmlAndDecodeEntities(soal.kunciJawabanTeks || ''));
       if (preserveManualEssayScores && existingJ && typeof existingJ.skor === 'number') {
-        const manualSkor = Math.max(0, Math.min(bobot, Number(existingJ.skor)));
+        const maxManualBobot = Number(soal.bobot) > 0 ? Number(soal.bobot) : bobot;
+        const manualSkor = Math.max(0, Math.min(maxManualBobot, Number(existingJ.skor)));
         rawEarnedTulisan += manualSkor;
         updates.push({
           soalId: soal.id,

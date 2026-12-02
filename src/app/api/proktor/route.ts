@@ -411,10 +411,25 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, message: 'Password baru tidak boleh kosong' }, { status: 400 });
       }
 
+      const targetUser = await prisma.user.findUnique({
+        where: { id: targetUserId },
+        select: { id: true, role: true, name: true },
+      });
+      if (!targetUser) {
+        return NextResponse.json({ success: false, message: 'Data peserta tidak ditemukan' }, { status: 404 });
+      }
+      if (targetUser.role !== 'SISWA') {
+        return NextResponse.json(
+          { success: false, message: 'Forbidden: Proktor/Guru hanya diperbolehkan mereset kata sandi akun SISWA.' },
+          { status: 403 }
+        );
+      }
+
       const hashedPassword = await hashPassword(pass);
       const updatedUser = await prisma.user.update({
         where: { id: targetUserId },
         data: { password: hashedPassword, plainPassword: pass },
+        select: { id: true, name: true, username: true, role: true },
       });
 
       if (pesertaUjianId) {

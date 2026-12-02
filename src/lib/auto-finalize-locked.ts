@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { StatusPeserta } from '@/lib/enums';
 import { evaluateExamSubmissionItems } from '@/lib/cbt-scoring';
-import { getCalibratedServerNow } from '@/lib/exam-time';
+import { getCalibratedServerNow, computeAccurateExamRemainingSeconds } from '@/lib/exam-time';
 
 const CHECK_COOLDOWN_MS = 30_000;
 
@@ -64,10 +64,10 @@ export async function autoFinalizeExpiredLockedParticipants(options?: {
           ujian: {
             include: {
               mataPelajaran: {
-                include: {
-                  soalList: {
-                    include: { opsiJawaban: true },
-                  },
+                select: {
+                  id: true,
+                  nilaiMaksimal: true,
+                  nilaiMinimal: true,
                 },
               },
             },
@@ -82,11 +82,42 @@ export async function autoFinalizeExpiredLockedParticipants(options?: {
         return { finalizedCount: 0 };
       }
 
+      // Ambil bank soal sekali per mataPelajaranId unik (menghindari duplikasi 100x di memori/DB)
+      const uniqueMapelIds = Array.from(
+        new Set(lockedPesertaList.map((p) => p.ujian.mataPelajaranId))
+      );
+      const allSoalRows = await prisma.soal.findMany({
+        where: { mataPelajaranId: { in: uniqueMapelIds } },
+        include: { opsiJawaban: true },
+      });
+      const soalByMapel = new Map<string, typeof allSoalRows>();
+      for (const s of allSoalRows) {
+        const list = soalByMapel.get(s.mataPelajaranId) || [];
+        list.push(s);
+        soalByMapel.set(s.mataPelajaranId, list);
+      }
+
       let finalizedCount = 0;
 
       for (const p of lockedPesertaList) {
+        // Jangan akhiri peserta SEDANG_MENGERJAKAN yang masih memiliki bonus waktu dari Proktor (ADD_TIME)
+        if (p.status === StatusPeserta.SEDANG_MENGERJAKAN) {
+          const remaining = computeAccurateExamRemainingSeconds({
+            now: nowServer,
+            durasiMenit: p.ujian.durasiMenit,
+            jadwalSelesai: p.ujian.waktuSelesai,
+            pesertaWaktuMulai: p.waktuMulai,
+            pesertaSisaDetikTersimpan: p.sisaDetik,
+            pesertaUpdatedAt: p.updatedAt,
+            pesertaStatus: p.status,
+          });
+          if (remaining > 0) {
+            continue;
+          }
+        }
+
         const mapel = p.ujian.mataPelajaran;
-        let soalList = mapel.soalList;
+        let soalList = soalByMapel.get(p.ujian.mataPelajaranId) || [];
 
         if (p.urutanSoalIds) {
           try {

@@ -427,13 +427,56 @@ export async function POST(
       try {
         const orderIds = JSON.parse(peserta.urutanSoalIds);
         if (Array.isArray(orderIds) && orderIds.length > 0) {
-          const mapSoal = new Map((rawSoalList as any[]).map((s: any) => [s.id, s]));
+          const allSoalList = rawSoalList as any[];
+          const mapSoal = new Map(allSoalList.map((s: any) => [s.id, s]));
           const ordered: typeof rawSoalList = [];
+          const seenIds = new Set<string>();
+
+          // 1. Pertahankan urutan soal lama yang masih ada (otomatis membuang soal yang dihapus admin)
           orderIds.forEach((sid) => {
-            const item = mapSoal.get(sid);
-            if (item) ordered.push(item);
+            const idStr = String(sid);
+            const item = mapSoal.get(idStr);
+            if (item && !seenIds.has(idStr)) {
+              ordered.push(item);
+              seenIds.add(idStr);
+            }
           });
-          if (ordered.length > 0) rawSoalList = ordered;
+
+          // 2. Tambahkan soal baru hanya jika tidak ada kuota minSoal/maxSoal, atau jika kuota minimal belum terpenuhi
+          const minQuota = (ujian as any).minSoal && Number((ujian as any).minSoal) > 0
+            ? Number((ujian as any).minSoal)
+            : null;
+          const maxQuota = (ujian as any).maxSoal && Number((ujian as any).maxSoal) > 0
+            ? Number((ujian as any).maxSoal)
+            : null;
+          const hasExplicitQuota = minQuota !== null || maxQuota !== null;
+          const fillTarget = hasExplicitQuota
+            ? (minQuota !== null ? minQuota : maxQuota)
+            : null;
+
+          if (!hasExplicitQuota || (fillTarget !== null && ordered.length < fillTarget)) {
+            for (const s of allSoalList) {
+              if (fillTarget !== null && ordered.length >= fillTarget) break;
+              if (!seenIds.has(s.id)) {
+                ordered.push(s);
+                seenIds.add(s.id);
+              }
+            }
+          }
+
+          if (ordered.length > 0) {
+            rawSoalList = ordered;
+            const nextOrderIds = ordered.map((s: any) => s.id);
+            const nextOrderJson = JSON.stringify(nextOrderIds);
+            // Sinkronkan urutanSoalIds di DB jika ada penambahan/penghapusan soal agar endpoint /jawaban & /selesai menerima soal baru
+            if (nextOrderJson !== peserta.urutanSoalIds) {
+              await prisma.pesertaUjian.update({
+                where: { id: peserta.id },
+                data: { urutanSoalIds: nextOrderJson },
+              });
+              peserta.urutanSoalIds = nextOrderJson;
+            }
+          }
         }
       } catch {
         // use default order
