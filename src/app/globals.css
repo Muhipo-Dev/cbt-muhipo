@@ -147,7 +147,7 @@ html {
   text-size-adjust: 100%;
   overflow-x: hidden;
   overflow-x: clip;
-  overflow-y: visible;
+  overflow-y: auto;
   min-height: 100%;
   height: auto;
   touch-action: manipulation;
@@ -160,7 +160,8 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
   transition: background-color 0.2s ease, color 0.2s ease;
-  overflow: visible;
+  overflow-x: hidden;
+  overflow-y: visible;
   min-height: 100vh;
   min-height: 100dvh;
   height: auto;
@@ -351,10 +352,10 @@ main,
 /* Blok Teks Arab Murni (Ayat Al-Qur'an, Hadits, Paragraf Arab) */
 .font-arabic,
 .font-arabic-block {
-  font-family: var(--font-arabic) !important;
+  font-family: var(--font-arabic);
   direction: rtl;
   text-align: right;
-  line-height: 2.1 !important;
+  line-height: 2.1;
   font-size: 1.28em;
   padding-top: 0.15em;
   padding-bottom: 0.15em;
@@ -365,11 +366,11 @@ main,
 
 /* Potongan Kata/Frasa Arab di Tengah Kalimat Bahasa Indonesia */
 .font-arabic-inline {
-  font-family: var(--font-arabic) !important;
+  font-family: var(--font-arabic);
   direction: rtl;
   unicode-bidi: isolate;
   font-size: 1.15em;
-  line-height: 1.9 !important;
+  line-height: 1.9;
   display: inline;
   padding: 0 0.15em;
   font-feature-settings: "cv01" 1, "cv02" 1, "liga" 1, "clig" 1, "calt" 1, "kern" 1;
@@ -402,28 +403,63 @@ main,
   font-feature-settings: "liga" 1, "clig" 1, "calt" 1, "kern" 1;
 }
 
-/* Arah Teks Universal (BIDI Isolation) */
+/* Arah Teks Universal (BIDI Isolation) — tanpa !important pada text-align agar alignment inline editor selalu menang */
 .dir-rtl {
-  direction: rtl !important;
-  text-align: right !important;
+  direction: rtl;
+  text-align: right;
   unicode-bidi: isolate;
 }
 
 .dir-ltr {
-  direction: ltr !important;
-  text-align: left !important;
+  direction: ltr;
+  text-align: left;
   unicode-bidi: isolate;
 }
 
 /* Kontainer dengan Teks Campuran (Arab + Indonesia / Jawa + Indonesia) */
 .font-arabic-support {
-  line-height: 2.1 !important;
-  unicode-bidi: plaintext;
+  line-height: 2.1;
 }
 
 .font-javanese-support {
-  line-height: 2.3 !important;
-  unicode-bidi: plaintext;
+  line-height: 2.3;
+}
+
+/* Sinkronisasi 1:1 antara Editor Soal, Preview, dan Tampilan Siswa:
+   Pertahankan alignment (rata kanan/kiri/tengah/justify), margin, spasi, list, dan gaya font persis seperti input.
+   JANGAN pakai unicode-bidi: plaintext pada p/div karena akan menimpa dir="rtl" / direction: rtl dan membalik urutan kalimat Arab! */
+.cbt-soal-fidelity {
+  text-align: start;
+}
+
+.cbt-soal-fidelity [align="right"] {
+  text-align: right;
+}
+
+.cbt-soal-fidelity [align="center"] {
+  text-align: center;
+}
+
+.cbt-soal-fidelity [align="justify"] {
+  text-align: justify;
+}
+
+.cbt-soal-fidelity [align="left"] {
+  text-align: left;
+}
+
+.cbt-soal-fidelity [dir="rtl"],
+.cbt-soal-fidelity .dir-rtl {
+  direction: rtl;
+  text-align: right;
+}
+
+.cbt-soal-fidelity [dir="rtl"] ol,
+.cbt-soal-fidelity [dir="rtl"] ul,
+.cbt-soal-fidelity .dir-rtl ol,
+.cbt-soal-fidelity .dir-rtl ul {
+  padding-right: 1.5rem;
+  padding-left: 0;
 }
 
 bdi,
@@ -698,6 +734,37 @@ bdi,
   -webkit-backdrop-filter: none !important;
 }
 
+/* Optimasi khusus Windows 7 & PC berspesifikasi paling ringan */
+.win7-lite {
+  scroll-behavior: auto !important;
+  text-rendering: optimizeSpeed;
+  -webkit-font-smoothing: auto;
+}
+
+.win7-lite body {
+  background-color: #eef2f6;
+  color: #020617;
+}
+
+.win7-lite.dark body {
+  background-color: #020617;
+  color: #ffffff;
+}
+
+.win7-lite .cbt-card,
+.win7-lite .simas-tactile-card,
+.win7-lite .ion-card {
+  border: 1px solid #cbd5e1 !important;
+  box-shadow: none !important;
+  will-change: auto !important;
+}
+
+.win7-lite.dark .cbt-card,
+.win7-lite.dark .simas-tactile-card,
+.win7-lite.dark .ion-card {
+  border-color: #334155 !important;
+}
+
 /* Matikan backdrop blur & efek berat di layar mobile (<768px) pada card dan header agar rendering 60 FPS lancar */
 @media screen and (max-width: 767.98px) {
   header,
@@ -911,7 +978,7 @@ html:-webkit-full-screen {
 }
 
 html.cbt-exam-active {
-  overflow-y: visible;
+  overflow-y: auto;
   overflow-x: hidden;
   overflow-x: clip;
   min-height: 100%;
@@ -925,7 +992,8 @@ html.cbt-exam-active {
 :fullscreen body,
 :-webkit-full-screen body,
 body.cbt-exam-active {
-  overflow: visible !important;
+  overflow-x: hidden !important;
+  overflow-y: visible !important;
   height: auto !important;
   min-height: 100vh !important;
   min-height: 100dvh !important;
@@ -1119,5 +1187,42 @@ html.cbt-high-contrast [aria-current="step"] * {
   touch-action: pan-x pan-y pinch-zoom;
   -webkit-overflow-scrolling: touch;
 }
+
+/* Standarisasi Penomoran, Margin & Spasi pada Editor Soal Manual (#soal-pertanyaan-editor) */
+#soal-pertanyaan-editor p {
+  margin-top: 0;
+  margin-bottom: 0.6rem;
+}
+
+#soal-pertanyaan-editor ol {
+  list-style-type: decimal;
+  padding-left: 1.5rem;
+  margin-top: 0;
+  margin-bottom: 0.6rem;
+}
+
+#soal-pertanyaan-editor ul {
+  list-style-type: disc;
+  padding-left: 1.5rem;
+  margin-top: 0;
+  margin-bottom: 0.6rem;
+}
+
+#soal-pertanyaan-editor li {
+  margin-bottom: 0.25rem;
+}
+
+#soal-pertanyaan-editor blockquote {
+  border-left: 3px solid #94a3b8;
+  padding-left: 0.75rem;
+  margin: 0.5rem 0;
+  color: #475569;
+}
+
+.dark #soal-pertanyaan-editor blockquote {
+  border-left-color: #64748b;
+  color: #cbd5e1;
+}
+
 
 

@@ -53,9 +53,8 @@
    ========================================================================== */
 @media screen and (max-width: 767.98px) {
   /* 1. ROOT & BODY ENGINE WITH 1-FINGER TOUCH SCROLL & 2-FINGER PINCH ZOOM
-     PENTING: Gunakan overflow-y: visible + overflow-x: clip (dengan fallback hidden)
-     pada html & body agar browser menggunakan native single-viewport scroll
-     (tidak menciptakan double scroll container html vs body yang mematikan geser 1 jari!). */
+     Selaras 100% dengan globals.css: html sebagai satu-satunya root scroll container (overflow-y: auto)
+     dan body overflow-y: visible agar tidak tercipta nested scroll trap di ponsel. */
   html {
     touch-action: manipulation !important;
     touch-action: pan-x pan-y pinch-zoom !important;
@@ -63,7 +62,7 @@
     text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
     -webkit-overflow-scrolling: touch !important;
-    overflow-y: visible !important;
+    overflow-y: auto !important;
     overflow-x: hidden !important;
     overflow-x: clip !important;
     min-height: 100%;
@@ -81,7 +80,8 @@
     text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
     -webkit-overflow-scrolling: touch !important;
-    overflow: visible !important;
+    overflow-x: hidden !important;
+    overflow-y: visible !important;
     min-height: 100vh !important;
     min-height: 100dvh !important;
     height: auto !important;
@@ -94,24 +94,24 @@
     }
   }
 
-  /* Khusus Orientasi Portrait Ponsel: Pastikan 1-Jari Scroll Atas-Bawah & Kiri-Kanan (saat Zoom)
-     serta 2-Jari Cubit Layar (Pinch-to-Zoom) tidak pernah terkunci oleh nested scroll container */
+  /* Khusus Orientasi Portrait Ponsel: Pastikan 1-Jari Scroll Atas-Bawah & 2-Jari Pinch-to-Zoom selalu mulus */
   @media (orientation: portrait) {
     html {
-      overflow-y: visible !important;
+      overflow-y: auto !important;
       overflow-x: hidden !important;
       overflow-x: clip !important;
       height: auto !important;
       touch-action: manipulation !important;
-      touch-action: pan-x pan-y pinch-zoom !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
       -webkit-overflow-scrolling: touch !important;
     }
 
     body {
-      overflow: visible !important;
+      overflow-x: hidden !important;
+      overflow-y: visible !important;
       height: auto !important;
       touch-action: manipulation !important;
-      touch-action: pan-x pan-y pinch-zoom !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
       -webkit-overflow-scrolling: touch !important;
     }
 
@@ -137,7 +137,7 @@
     .cbt-card,
     [contenteditable="true"] {
       touch-action: manipulation !important;
-      touch-action: pan-x pan-y pinch-zoom !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
     }
   }
 
