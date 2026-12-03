@@ -369,80 +369,19 @@ function buildAuditDetailSentence(
 }
 
 /**
- * Menjaga jumlah catatan log aktivitas admin agar tidak melebihi MAX_ADMIN_AUDIT_LOGS (1500).
- * Menghapus log admin paling lama secara otomatis tanpa menyentuh log ujian siswa.
+ * Fitur Log Aktivitas Admin telah dinonaktifkan sepenuhnya.
+ * Fungsi dipertahankan sebagai no-op agar seluruh pemanggil tetap aman tanpa menulis log admin ke database.
  */
-export async function pruneAdminAuditLogs(maxLogs = MAX_ADMIN_AUDIT_LOGS): Promise<number> {
-  try {
-    const adminWhere = {
-      pesertaUjianId: null,
-      user: {
-        role: { in: [...ADMIN_AUDIT_ROLES] },
-      },
-    };
-    const total = await prisma.logAktivitasUjian.count({ where: adminWhere });
-    if (total <= maxLogs) return 0;
-
-    const excessCount = total - maxLogs;
-    const oldest = await prisma.logAktivitasUjian.findMany({
-      where: adminWhere,
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      take: excessCount,
-      select: { id: true },
-    });
-
-    if (oldest.length === 0) return 0;
-    const deleted = await prisma.logAktivitasUjian.deleteMany({
-      where: { id: { in: oldest.map((o) => o.id) } },
-    });
-    return deleted.count;
-  } catch (err) {
-    console.warn('Prune admin audit logs warning:', err);
-    return 0;
-  }
+export async function pruneAdminAuditLogs(_maxLogs = MAX_ADMIN_AUDIT_LOGS): Promise<number> {
+  return 0;
 }
 
-/**
- * Mencatat audit log aktivitas Admin/Guru/Proktor ke tabel LogAktivitasUjian
- * dengan pesertaUjianId = null agar TIDAK pernah berkonflik dengan log pelanggaran siswa.
- * Otomatis memangkas log terlama bila melebihi batas maksimal 1500 log.
- */
-export async function recordAdminAuditLog(params: {
+export async function recordAdminAuditLog(_params: {
   user: AuditActor | null | undefined;
   action: string;
   body?: any;
   preContext?: AuditPreContext;
   extraDetail?: string;
 }): Promise<void> {
-  const { user, action, body, preContext = {}, extraDetail } = params;
-  const actorId = user?.userId || user?.id;
-  if (!actorId || !action) return;
-  const cleanAction = action.toUpperCase().trim();
-  // Hanya catat aktivitas Tambah, Ubah, Hapus, dan Login (abaikan navigasi menu, logout, dan pembersihan log)
-  if (
-    cleanAction === 'CLEAR_OLD_AUDIT_LOGS' ||
-    cleanAction === 'TRACK_ADMIN_NAV' ||
-    cleanAction === 'LOGOUT'
-  ) {
-    return;
-  }
-
-  try {
-    const detail = buildAuditDetailSentence(user!, cleanAction, body, preContext, extraDetail);
-
-    await prisma.logAktivitasUjian.create({
-      data: {
-        userId: actorId,
-        pesertaUjianId: null,
-        aktivitas: `ADMIN_AUDIT:${cleanAction}`,
-        detail,
-      },
-    });
-
-    // Jaga batas maksimal 1500 log admin secara otomatis
-    await pruneAdminAuditLogs(MAX_ADMIN_AUDIT_LOGS);
-  } catch (err) {
-    // Non-blocking: jangan pernah gagalkan request utama bila pencatatan log gagal
-    console.warn('Admin audit log warning:', err);
-  }
+  return;
 }

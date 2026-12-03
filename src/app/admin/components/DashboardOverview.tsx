@@ -18,7 +18,6 @@ import {
   KeyRound,
   FileText,
   Database,
-  History,
 } from 'lucide-react'
 
 interface DashboardOverviewProps {
@@ -204,66 +203,6 @@ export function DashboardOverview({
           })}
         </div>
       </div>
-
-      {/* Ringkasan Log Aktivitas Admin & Sistem Terbaru */}
-      {!isProktor && Array.isArray(dashboardData?.recentLogs) && (
-        <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200/90 dark:border-slate-800 rounded-xl sm:rounded-2xl p-3.5 sm:p-4 shadow-xs backdrop-blur-xl">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-              <History className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              <span>Log Aktivitas Admin &amp; Sistem Terbaru</span>
-            </h3>
-            <button
-              type="button"
-              onClick={() => onNavigate('log_aktivitas')}
-              className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              <span>Lihat Semua Log</span>
-              <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
-
-          {dashboardData.recentLogs.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Belum ada aktivitas sistem yang tercatat.
-            </p>
-          ) : (
-            <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
-              {dashboardData.recentLogs.slice(0, 6).map((log: any) => {
-                const cleanAct = String(log.aktivitas || '').replace(/^ADMIN_AUDIT:/, '')
-                const timeStr = log.createdAt
-                  ? new Date(log.createdAt).toLocaleString('id-ID', {
-                      day: '2-digit',
-                      month: 'short',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      hour12: false,
-                      timeZone: 'Asia/Jakarta',
-                    })
-                  : ''
-                return (
-                  <div
-                    key={log.id}
-                    className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono font-bold text-slate-600 dark:text-slate-300 shrink-0">
-                        {cleanAct}
-                      </span>
-                      <span className="text-slate-800 dark:text-slate-200 truncate">
-                        {log.detail || cleanAct}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-mono text-slate-400 shrink-0">
-                      {timeStr} WIB
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   )
 }

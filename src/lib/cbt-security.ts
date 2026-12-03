@@ -546,21 +546,25 @@ export function setupExamKeyboardLockdown(
     const isCtrl = e.ctrlKey;
     const isAlt = e.altKey;
 
-    // 0. Izinkan eksplisit navigasi aksesibilitas, Screen Reader, Windows Narrator, Magnifier, & Chrome Accessibility:
-    //    - Zoom standar (Ctrl/Cmd + +/-/0)
+    // 0. Izinkan eksplisit navigasi aksesibilitas, Hard Zoom Browser/Aplikasi Eksternal, Screen Reader, Windows Narrator, Magnifier, & Chrome Accessibility:
+    //    - Hard Zoom standar & Numpad (Ctrl/Cmd + +/-/=/_/0, NumpadAdd/Subtract/0, termasuk kombinasi Shift/Alt untuk macOS System Zoom Cmd+Opt++/-/8)
     //    - Navigasi keyboard & screen reader (Tab, Panah, Space, Enter, Home/End/PageUp/Down, CapsLock, Insert, F7 Caret Browsing)
     //    - Windows Narrator (Win+Ctrl+Enter, CapsLock/Insert + tombol), Windows Magnifier (Win++/-/=/Esc),
     //      Windows Accessibility/High Contrast/Color Filters (Win+U, Win+Ctrl+C, Win+Ctrl+N, Win+Ctrl+M, Alt+Shift+PrintScreen),
     //      ChromeVox (Ctrl+Alt+Z), serta tombol Ctrl tunggal (menghentikan suara NVDA/JAWS/Narrator).
+    const isZoomKey =
+      ['+', '-', '=', '_', '0'].includes(e.key) ||
+      ['Equal', 'Minus', 'Digit0', 'NumpadAdd', 'NumpadSubtract', 'Numpad0'].includes(e.code);
     if (
-      ((isCtrl || isCmd) && ['+', '-', '=', '_', '0'].includes(e.key)) ||
+      ((isCtrl || isCmd) && isZoomKey) ||
+      (isCmd && isAlt && (isZoomKey || e.key === '8' || e.code === 'Digit8')) ||
       e.key === 'F7' ||
       e.key === 'CapsLock' ||
       e.key === 'Insert' ||
       e.key === 'Tab' ||
       (isCtrl && isAlt && e.key.toLowerCase() === 'z') ||
       (isCmd && isCtrl && ['Enter', 'c', 'C', 'n', 'N', 'm', 'M'].includes(e.key)) ||
-      (isCmd && ['+', '-', '=', '_', 'Escape', 'u', 'U'].includes(e.key)) ||
+      (isCmd && (isZoomKey || ['Escape', 'u', 'U'].includes(e.key))) ||
       (isAlt && e.shiftKey && (e.key === 'PrintScreen' || e.code === 'PrintScreen'))
     ) {
       return;
@@ -725,18 +729,29 @@ export function isMobileSplitScreenDetected(): boolean {
     return false;
   }
 
-  // PENTING: Jangan pernah salah menganggap gesture Cubit Layar / Pinch-to-Zoom (visualViewport.scale > 1) sebagai Split-Screen!
+  // PENTING: Jangan pernah salah menganggap gesture Cubit Layar / Pinch-to-Zoom (visualViewport.scale !== 1)
+  // maupun Browser/App Hard Zoom (Page Zoom, di mana outerWidth tetap penuh namun innerWidth mengecil) sebagai Split-Screen!
   const vv = window.visualViewport;
   const zoomScale = vv?.scale || 1;
-  if (zoomScale > 1.04) {
+  if (zoomScale > 1.04 || zoomScale < 0.96) {
     return false;
+  }
+
+  if (window.outerWidth > 0 && window.innerWidth > 0) {
+    const pageZoomRatio = window.outerWidth / window.innerWidth;
+    if (pageZoomRatio > 1.12 || pageZoomRatio < 0.88) {
+      return false;
+    }
   }
 
   const screenW = window.screen.availWidth || window.screen.width || 0;
   const screenH = window.screen.availHeight || window.screen.height || 0;
   if (!screenW || !screenH) return false;
 
-  const effectiveWinW = vv ? vv.width * zoomScale : window.outerWidth || window.innerWidth;
+  const effectiveWinW = Math.max(
+    window.outerWidth || 0,
+    vv ? vv.width * zoomScale : window.innerWidth
+  );
   const effectiveWinH = vv ? vv.height * zoomScale : window.innerHeight;
 
   // Di ponsel portrait: jika lebar jendela menyusut drastis (< 72% lebar fisik layar) -> Floating Window / Pop-up View

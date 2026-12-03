@@ -14,27 +14,35 @@ interface TesRekapViewProps {
   showNotification: (title: string, message: string, type?: any) => void
 }
 
+type RekapSortOption =
+  | 'NOMOR_ASC'
+  | 'NAMA_ASC'
+  | 'NAMA_DESC'
+  | 'KELAS_ASC'
+  | 'KELAS_DESC'
+  | 'NILAI_DESC'
+  | 'NILAI_ASC'
+
 export function TesRekapView({
   ujianList,
   showNotification,
 }: TesRekapViewProps) {
+  const [filterStatusTes, setFilterStatusTes] = useState<'ALL' | 'AKTIF' | 'ARSIP'>('ALL')
   const [selectedUjianId, setSelectedUjianId] = useState(ujianList[0]?.id || '')
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(false)
   const [search, setSearch] = useState('')
   const [selectedKelas, setSelectedKelas] = useState('ALL')
+  const [sortBy, setSortBy] = useState<RekapSortOption>('NOMOR_ASC')
 
-  useEffect(() => {
-    if (ujianList.length > 0 && (!selectedUjianId || !ujianList.some((u) => u.id === selectedUjianId))) {
-      setSelectedUjianId(ujianList[0].id)
-    }
-  }, [ujianList, selectedUjianId])
+  const aktifCount = ujianList.filter((u) => u.status !== 'NONAKTIF').length
+  const arsipCount = ujianList.filter((u) => u.status === 'NONAKTIF').length
 
-  useEffect(() => {
-    if (selectedUjianId) {
-      fetchRekap(selectedUjianId)
-    }
-  }, [selectedUjianId])
+  const filteredUjianList = ujianList.filter((u) => {
+    if (filterStatusTes === 'AKTIF') return u.status !== 'NONAKTIF'
+    if (filterStatusTes === 'ARSIP') return u.status === 'NONAKTIF'
+    return true
+  })
 
   const fetchRekap = async (ujianId: string) => {
     try {
@@ -50,6 +58,25 @@ export function TesRekapView({
       setLoading(false)
     }
   }
+
+  useEffect(() => {
+    if (filteredUjianList.length === 0) {
+      if (selectedUjianId !== '') setSelectedUjianId('')
+      setData(null)
+      return
+    }
+    if (!selectedUjianId || !filteredUjianList.some((u) => u.id === selectedUjianId)) {
+      setSelectedUjianId(filteredUjianList[0].id)
+    }
+  }, [filteredUjianList, selectedUjianId])
+
+  useEffect(() => {
+    if (selectedUjianId) {
+      fetchRekap(selectedUjianId)
+    } else {
+      setData(null)
+    }
+  }, [selectedUjianId])
 
   const kkm = Number(data?.activeUjian?.mataPelajaran?.kkm ?? data?.activeUjian?.bankSoal?.kkm ?? 75.0)
 
@@ -68,8 +95,39 @@ export function TesRekapView({
     const matchKelas = selectedKelas === 'ALL' || h.siswa?.kelas?.nama === selectedKelas
     return matchSearch && matchKelas
   }).sort((a: any, b: any) => {
+    const nilaiA = Number(a.nilaiTotal ?? 0)
+    const nilaiB = Number(b.nilaiTotal ?? 0)
     const noA = String(a.siswa?.nomorPeserta || a.siswa?.username || '')
     const noB = String(b.siswa?.nomorPeserta || b.siswa?.username || '')
+    const namaA = String(a.siswa?.name || '')
+    const namaB = String(b.siswa?.name || '')
+    const kelasA = String(a.siswa?.kelas?.nama || a.kelas || '')
+    const kelasB = String(b.siswa?.kelas?.nama || b.kelas || '')
+
+    if (sortBy === 'NILAI_DESC') {
+      if (nilaiB !== nilaiA) return nilaiB - nilaiA
+      return noA.localeCompare(noB, 'id', { numeric: true, sensitivity: 'base' })
+    }
+    if (sortBy === 'NILAI_ASC') {
+      if (nilaiA !== nilaiB) return nilaiA - nilaiB
+      return noA.localeCompare(noB, 'id', { numeric: true, sensitivity: 'base' })
+    }
+    if (sortBy === 'KELAS_ASC') {
+      const cmp = kelasA.localeCompare(kelasB, 'id', { numeric: true, sensitivity: 'base' })
+      if (cmp !== 0) return cmp
+      return namaA.localeCompare(namaB, 'id', { sensitivity: 'base' })
+    }
+    if (sortBy === 'KELAS_DESC') {
+      const cmp = kelasB.localeCompare(kelasA, 'id', { numeric: true, sensitivity: 'base' })
+      if (cmp !== 0) return cmp
+      return namaA.localeCompare(namaB, 'id', { sensitivity: 'base' })
+    }
+    if (sortBy === 'NAMA_ASC') {
+      return namaA.localeCompare(namaB, 'id', { sensitivity: 'base' })
+    }
+    if (sortBy === 'NAMA_DESC') {
+      return namaB.localeCompare(namaA, 'id', { sensitivity: 'base' })
+    }
     return noA.localeCompare(noB, 'id', { numeric: true, sensitivity: 'base' })
   })
 
@@ -146,15 +204,32 @@ export function TesRekapView({
 
         <div className="flex items-center gap-2 flex-wrap">
           <select
+            aria-label="Filter Status Tes (Aktif atau Arsip)"
+            data-ai-field="filter-status-tes-rekap"
+            value={filterStatusTes}
+            onChange={(e) => setFilterStatusTes(e.target.value as 'ALL' | 'AKTIF' | 'ARSIP')}
+            className="min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-base sm:text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
+          >
+            <option value="ALL">Semua Tes ({ujianList.length})</option>
+            <option value="AKTIF">Tes Aktif ({aktifCount})</option>
+            <option value="ARSIP">Tes Arsip ({arsipCount})</option>
+          </select>
+
+          <select
+            aria-label="Pilih Jadwal Tes"
             value={selectedUjianId}
             onChange={(e) => setSelectedUjianId(e.target.value)}
-            className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
+            className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-base sm:text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
           >
-            {ujianList.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.judul}
-              </option>
-            ))}
+            {filteredUjianList.length === 0 ? (
+              <option value="">Tidak ada tes pada kategori ini</option>
+            ) : (
+              filteredUjianList.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.status === 'NONAKTIF' ? `[Arsip] ${u.judul}` : u.judul}
+                </option>
+              ))
+            )}
           </select>
 
           <button
@@ -179,7 +254,7 @@ export function TesRekapView({
       </div>
 
       <MultiTesExportPanel
-        ujianList={ujianList}
+        ujianList={filteredUjianList}
         filterKelas={selectedKelas}
         showNotification={showNotification}
       />
@@ -216,8 +291,8 @@ export function TesRekapView({
         </div>
       </div>
 
-      {/* Filter & Search */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {/* Filter, Sort & Search */}
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
         <div className="relative sm:col-span-2">
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
@@ -225,15 +300,16 @@ export function TesRekapView({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari siswa atau username..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-white/10 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+            className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-white/10 text-base sm:text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
           />
         </div>
 
         <div>
           <select
+            aria-label="Filter Kelas Rekap"
             value={selectedKelas}
             onChange={(e) => setSelectedKelas(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-white/10 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
+            className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-white/10 text-base sm:text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
           >
             <option value="ALL">Semua Kelas ({data?.hasilList?.length || 0})</option>
             {kelasOptions.map((k: any) => (
@@ -241,6 +317,24 @@ export function TesRekapView({
                 Kelas {k} ({data?.hasilList?.filter((p: any) => p.siswa?.kelas?.nama === k).length || 0})
               </option>
             ))}
+          </select>
+        </div>
+
+        <div>
+          <select
+            aria-label="Urutkan Rekap Hasil Tes"
+            data-ai-field="sort-rekap-hasil-tes"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as RekapSortOption)}
+            className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-white/10 text-base sm:text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
+          >
+            <option value="NOMOR_ASC">Urutkan: Nomor Peserta (A–Z)</option>
+            <option value="KELAS_ASC">Urutkan: Kelas (A–Z)</option>
+            <option value="KELAS_DESC">Urutkan: Kelas (Z–A)</option>
+            <option value="NAMA_ASC">Urutkan: Alfabet Nama (A–Z)</option>
+            <option value="NAMA_DESC">Urutkan: Alfabet Nama (Z–A)</option>
+            <option value="NILAI_DESC">Urutkan: Poin Tertinggi → Terendah</option>
+            <option value="NILAI_ASC">Urutkan: Poin Terendah → Tertinggi</option>
           </select>
         </div>
       </div>

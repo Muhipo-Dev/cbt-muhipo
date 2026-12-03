@@ -174,8 +174,6 @@ export default function LembarUjianPage({
   const ttsModeEnabledRef = useRef(false);
   const ttsRateRef = useRef<TtsRateOption>(1.0);
   const lastAutoReadIndexRef = useRef<number | null>(null);
-  const pinchStartDistRef = useRef<number | null>(null);
-  const pinchStartScaleRef = useRef<number>(1);
   const isMultiTouchPinchingRef = useRef<boolean>(false);
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -1208,73 +1206,34 @@ export default function LembarUjianPage({
     const stageEl = questionStageRef.current;
     if (!stageEl || loading) return;
 
-    const getTouchDistance = (t1: Touch, t2: Touch) =>
-      Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
-
-    // 1 jari = scroll & geser alami (native browser touch-action: pan-x pan-y)
-    // 2 jari = pinch-to-zoom (berfungsi optimal baik di mode Fullscreen maupun non-Fullscreen!)
+    // IZINKAN PENUH NATIVE HARD ZOOM (Cubit Layar 2 Jari, Trackpad Pinch, Ctrl/Cmd + Scroll,
+    // maupun Hard Zoom dari Browser / Aplikasi Eksternal seperti Exambro & WebView)!
+    // Listener touch di sini bersifat 100% PASSIVE (TIDAK memanggil preventDefault),
+    // hanya menandai status multi-touch agar anti-cheat split-screen & ketukan jawaban tidak false-positive saat mencubit layar.
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length >= 2) {
         isMultiTouchPinchingRef.current = true;
-        pinchStartDistRef.current = getTouchDistance(e.touches[0], e.touches[1]);
-        pinchStartScaleRef.current = examZoomScaleRef.current;
       } else {
         isMultiTouchPinchingRef.current = false;
-        pinchStartDistRef.current = null;
-      }
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length >= 2 && pinchStartDistRef.current) {
-        // Cegah gesture lain hanya saat 2 jari mencubit layar untuk zoom;
-        // sentuhan 1 jari tetap 100% native untuk scroll & geser!
-        if (e.cancelable) e.preventDefault();
-        const currentDist = getTouchDistance(e.touches[0], e.touches[1]);
-        if (pinchStartDistRef.current > 10) {
-          const ratio = currentDist / pinchStartDistRef.current;
-          const nextScale = Math.min(3.0, Math.max(1.0, Math.round(pinchStartScaleRef.current * ratio * 100) / 100));
-          examZoomScaleRef.current = nextScale;
-          setExamZoomScale(nextScale);
-        }
       }
     };
 
     const onTouchEnd = (e: TouchEvent) => {
       if (e.touches.length < 2) {
-        pinchStartDistRef.current = null;
         setTimeout(() => {
           isMultiTouchPinchingRef.current = false;
         }, 250);
       }
     };
 
-    const onWheelZoom = (e: WheelEvent) => {
-      // Dukung cubit trackpad 2 jari / Ctrl + Scroll untuk memperbesar/memperkecil tampilan soal di dalam Kiosk Fullscreen
-      if (e.ctrlKey || e.metaKey) {
-        if (isCurrentlyFullscreen()) {
-          e.preventDefault();
-          const delta = e.deltaY < 0 ? 0.12 : -0.12;
-          setExamZoomScale((prev) => {
-            const next = Math.min(3.0, Math.max(1.0, Math.round((prev + delta) * 100) / 100));
-            examZoomScaleRef.current = next;
-            return next;
-          });
-        }
-      }
-    };
-
     stageEl.addEventListener('touchstart', onTouchStart, { passive: true });
-    stageEl.addEventListener('touchmove', onTouchMove, { passive: false });
     stageEl.addEventListener('touchend', onTouchEnd, { passive: true });
     stageEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
-    stageEl.addEventListener('wheel', onWheelZoom, { passive: false });
 
     return () => {
       stageEl.removeEventListener('touchstart', onTouchStart);
-      stageEl.removeEventListener('touchmove', onTouchMove);
       stageEl.removeEventListener('touchend', onTouchEnd);
       stageEl.removeEventListener('touchcancel', onTouchEnd);
-      stageEl.removeEventListener('wheel', onWheelZoom);
     };
   }, [loading]);
 
@@ -1399,6 +1358,14 @@ export default function LembarUjianPage({
 
     // 1. Visibility Change Listener (Tab Switch / Home Button / App Switcher di Chrome Android & Safari iOS)
     const handleVisibilityChange = () => {
+      if (
+        isSubmittedRef.current ||
+        isPageUnloadingRef.current ||
+        isManualReloadingRef.current ||
+        isRefreshingSoalRef.current
+      ) {
+        return;
+      }
       if (document.hidden) {
         setIsPrivacyObscured(true);
         dispatchAreaViolation(
@@ -1424,7 +1391,15 @@ export default function LembarUjianPage({
     // Kita beri debounce 650ms dan abaikan jika fokus sedang berada di kolom input/select internal halaman!
     let blurTimeout: NodeJS.Timeout | null = null;
     const handleWindowBlur = () => {
-      if (document.hidden || isSubmittedRef.current) return;
+      if (
+        document.hidden ||
+        isSubmittedRef.current ||
+        isPageUnloadingRef.current ||
+        isManualReloadingRef.current ||
+        isRefreshingSoalRef.current
+      ) {
+        return;
+      }
       if (isEditableExamInput(document.activeElement)) return;
       if (Date.now() - lastMatchingInteractRef.current < 2500) return;
 
@@ -1642,7 +1617,7 @@ export default function LembarUjianPage({
       document.removeEventListener('dragstart', handleDragStart);
       document.removeEventListener('drop', handleDrop);
     };
-  }, [isSecurityUnlocked, pesertaUjianId, ujianInfo]);
+  }, [isSecurityUnlocked, pesertaUjianId, ujianInfo?.lockBrowser]);
 
   const triggerCheatLog = async (aktivitas: string, detail: string, baseVoiceMsg?: string) => {
     if (
@@ -1669,9 +1644,14 @@ export default function LembarUjianPage({
         body: JSON.stringify({ pesertaUjianId, aktivitas, detail }),
         keepalive: true,
       });
+      if (!res.ok) return;
       const resJson = await res.json();
-      const currentViolation = resJson.data?.totalPelanggaran ?? 0;
-      setViolationCount(currentViolation);
+      if (!resJson?.success || resJson.data?.ignored) return;
+      const currentViolation =
+        typeof resJson.data?.totalPelanggaran === 'number' ? resJson.data.totalPelanggaran : null;
+      if (currentViolation !== null) {
+        setViolationCount(currentViolation);
+      }
 
       if (resJson.data?.isLocked) {
         isSubmittedRef.current = true;
@@ -1688,7 +1668,7 @@ export default function LembarUjianPage({
             'Anda telah mencapai batas maksimal 5 kali pelanggaran tata tertib keamanan ujian. Sesi pengerjaan dikunci otomatis dan nilai dari jawaban yang telah masuk telah tersimpan. Silakan melapor kepada Pengawas Ruang dengan tertib.',
           redirectTo: '/siswa',
         });
-      } else if (currentViolation > 0) {
+      } else if (currentViolation !== null && currentViolation > 0) {
         const sisaPelanggaran = Math.max(0, 5 - currentViolation);
         setCheatWarning(
           `Catatan Pelanggaran (${currentViolation}/5): ${detail} Sisa batas toleransi ${sisaPelanggaran} kali sebelum sesi ujian dikunci otomatis.`

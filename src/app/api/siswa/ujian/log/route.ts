@@ -4,6 +4,16 @@ import { prisma } from '@/lib/prisma';
 import { evaluateExamSubmissionItems } from '@/lib/cbt-scoring';
 import { getCalibratedServerNow } from '@/lib/exam-time';
 
+const VIOLATION_ACTIVITIES = [
+  'TAB_SWITCH_ALERT',
+  'APP_SWITCH_ALERT',
+  'WINDOW_BLUR',
+  'FULLSCREEN_EXIT',
+  'SCREEN_SHARE_STOPPED',
+  'KEYBOARD_SHORTCUT_VIOLATION',
+  'SECURITY_ALERT',
+] as const;
+
 export async function POST(request: NextRequest) {
   try {
     const user = await getSessionUser();
@@ -12,16 +22,54 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { pesertaUjianId, aktivitas, detail } = body;
+    const { pesertaUjianId } = body;
+    const rawAktivitas = typeof body.aktivitas === 'string' ? body.aktivitas.trim() : '';
+    const aktivitas = (VIOLATION_ACTIVITIES as readonly string[]).includes(rawAktivitas)
+      ? rawAktivitas
+      : 'SECURITY_ALERT';
+    const detail =
+      typeof body.detail === 'string' && body.detail.trim().length > 0
+        ? body.detail.trim().slice(0, 500)
+        : 'Aktivitas mencurigakan / pergantian tab / keluar fullscreen';
 
-    // Keamanan IDOR: Jika role SISWA, wajib pastikan pesertaUjianId benar-benar milik siswa yang sedang login!
-    if (pesertaUjianId && user.role === 'SISWA') {
-      const ownedPeserta = await prisma.pesertaUjian.findUnique({
+    let pesertaMeta: {
+      siswaId: string;
+      status: string;
+      ujian: { lockBrowser: boolean };
+    } | null = null;
+
+    if (pesertaUjianId) {
+      pesertaMeta = await prisma.pesertaUjian.findUnique({
         where: { id: pesertaUjianId },
-        select: { siswaId: true },
+        select: {
+          siswaId: true,
+          status: true,
+          ujian: { select: { lockBrowser: true } },
+        },
       });
-      if (!ownedPeserta || ownedPeserta.siswaId !== user.userId) {
+
+      // Keamanan IDOR: Jika role SISWA, wajib pastikan pesertaUjianId benar-benar milik siswa yang sedang login!
+      if (user.role === 'SISWA' && (!pesertaMeta || pesertaMeta.siswaId !== user.userId)) {
         return NextResponse.json({ success: false, message: 'Forbidden' }, { status: 403 });
+      }
+
+      // Abaikan log pelanggaran jika ujian sudah SELESAI (mis. request keepalive tertunda saat submit/tutup tab)
+      if (pesertaMeta?.status === 'SELESAI') {
+        return NextResponse.json({
+          success: true,
+          data: { totalPelanggaran: 0, isLocked: false, ignored: true },
+        });
+      }
+
+      // Jika peserta sudah TERKUNCI, jangan tambah log duplikat atau hitung ulang nilai
+      if (pesertaMeta?.status === 'TERKUNCI') {
+        const existingCount = await prisma.logAktivitasUjian.count({
+          where: { pesertaUjianId, aktivitas: { in: [...VIOLATION_ACTIVITIES] } },
+        });
+        return NextResponse.json({
+          success: true,
+          data: { totalPelanggaran: existingCount, isLocked: true },
+        });
       }
     }
 
@@ -29,8 +77,8 @@ export async function POST(request: NextRequest) {
       data: {
         userId: user.userId,
         pesertaUjianId: pesertaUjianId || null,
-        aktivitas: aktivitas || 'SECURITY_ALERT',
-        detail: detail || 'Aktivitas mencurigakan / pergantian tab / keluar fullscreen',
+        aktivitas,
+        detail,
       } as any,
     });
 
@@ -44,21 +92,14 @@ export async function POST(request: NextRequest) {
         where: {
           pesertaUjianId,
           aktivitas: {
-            in: [
-              'TAB_SWITCH_ALERT',
-              'APP_SWITCH_ALERT',
-              'WINDOW_BLUR',
-              'FULLSCREEN_EXIT',
-              'SCREEN_SHARE_STOPPED',
-              'KEYBOARD_SHORTCUT_VIOLATION',
-              'SECURITY_ALERT',
-            ],
+            in: [...VIOLATION_ACTIVITIES],
           },
         },
       });
 
-      // Kunci ujian otomatis jika akumulasi pelanggaran mencapai 5 kali atau lebih, dan hitung nilai yang sudah masuk
-      if (totalPelanggaran >= 5) {
+      // Kunci ujian otomatis hanya jika lockBrowser aktif dan akumulasi pelanggaran mencapai 5 kali atau lebih
+      const shouldEnforceLock = pesertaMeta?.ujian?.lockBrowser !== false;
+      if (shouldEnforceLock && totalPelanggaran >= 5) {
         const peserta = await prisma.pesertaUjian.findUnique({
           where: { id: pesertaUjianId },
           include: {

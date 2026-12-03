@@ -1,12 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import {
-  resolveAuditPreContext,
-  recordAdminAuditLog,
-  MAX_ADMIN_AUDIT_LOGS,
-  ADMIN_AUDIT_ROLES,
-} from '@/lib/admin-audit';
 import bcrypt from 'bcryptjs';
 
 export const dynamic = 'force-dynamic';
@@ -194,26 +188,6 @@ export async function GET(request: NextRequest) {
         };
       });
 
-      const recentLogs = await prisma.logAktivitasUjian.findMany({
-        where: {
-          user: {
-            role: { in: ['SUPERADMIN', 'ADMIN', 'GURU', 'PROKTOR'] },
-          },
-        },
-        take: 15,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          user: {
-            select: {
-              id: true,
-              name: true,
-              username: true,
-              role: true,
-            },
-          },
-        },
-      });
-
       // Ensure default modul exists
       const defaultModulCount = await prisma.modul.count();
       if (defaultModulCount === 0) {
@@ -306,7 +280,6 @@ export async function GET(request: NextRequest) {
               totalUjianAktif: countUjianHariIni > 0 ? countUjianHariIni : countUjianTotal,
             },
             recentUjian,
-            recentLogs,
             serverDate: now.toISOString(),
           },
           modulList,
@@ -445,57 +418,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: true, data: usersList });
     }
 
-    if (tab === 'logs' || tab === 'audit' || tab === 'log_aktivitas') {
-      const limitParam = Number(searchParams.get('limit')) || 250;
-      const takeCount = Math.min(MAX_ADMIN_AUDIT_LOGS, Math.max(20, limitParam));
-      const adminWhere = {
-        user: {
-          role: { in: [...ADMIN_AUDIT_ROLES] },
-        },
-        NOT: {
-          aktivitas: {
-            in: [
-              'ADMIN_AUDIT:TRACK_ADMIN_NAV',
-              'TRACK_ADMIN_NAV',
-              'ADMIN_AUDIT:LOGOUT',
-              'LOGOUT',
-            ],
-          },
-        },
-      };
-      const [auditLogs, totalCount] = await Promise.all([
-        prisma.logAktivitasUjian.findMany({
-          where: adminWhere,
-          take: takeCount,
-          orderBy: { createdAt: 'desc' },
-          include: {
-            user: {
-              select: {
-                id: true,
-                name: true,
-                username: true,
-                role: true,
-              },
-            },
-          },
-        }),
-        prisma.logAktivitasUjian.count({ where: adminWhere }),
-      ]);
-      return NextResponse.json(
-        {
-          success: true,
-          data: auditLogs,
-          totalCount,
-          maxLimit: MAX_ADMIN_AUDIT_LOGS,
-        },
-        {
-          headers: {
-            'Cache-Control': 'no-store, no-cache, must-revalidate',
-          },
-        }
-      );
-    }
-
     return NextResponse.json({ success: false, message: 'Tab invalid' }, { status: 400 });
   } catch (error: any) {
     console.error('Admin API error:', error);
@@ -513,43 +435,11 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { action } = body;
 
-    if (action === 'CLEAR_OLD_AUDIT_LOGS') {
-      if (user.role !== 'SUPERADMIN') {
-        return NextResponse.json(
-          { success: false, message: 'Hanya Super Admin yang berhak membersihkan log audit sistem.' },
-          { status: 403 }
-        );
-      }
-      const days = Number(body.days) || 30;
-      const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-      const deleted = await prisma.logAktivitasUjian.deleteMany({
-        where: {
-          pesertaUjianId: null,
-          createdAt: { lt: cutoff },
-        },
-      });
-      return NextResponse.json({
-        success: true,
-        message: `Berhasil membersihkan ${deleted.count} catatan log sistem yang berusia lebih dari ${days} hari.`,
-      });
-    }
-
     if (action === 'TRACK_ADMIN_NAV') {
-      // Navigasi buka menu tidak lagi dicatat ke Log Aktivitas Admin (hanya Tambah, Ubah, Hapus, Login)
       return NextResponse.json({ success: true });
     }
 
-    const preContext = await resolveAuditPreContext(action, body);
-    const response = await handleAdminPostAction(user, body);
-    if (response.status >= 200 && response.status < 300 && action) {
-      await recordAdminAuditLog({
-        user,
-        action,
-        body,
-        preContext,
-      });
-    }
-    return response;
+    return await handleAdminPostAction(user, body);
   } catch (error: any) {
     console.error('Admin POST API error:', error);
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });

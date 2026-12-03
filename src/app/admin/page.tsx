@@ -48,7 +48,6 @@ import { CetakNilaiView } from './components/CetakNilaiView'
 import { PengaturanView } from './components/PengaturanView'
 import { PenggunaAksesView } from './components/PenggunaAksesView'
 import { BackupDataView } from './components/BackupDataView'
-import { LogAktivitasView } from './components/LogAktivitasView'
 
 export default function ComprehensiveAdminDashboard() {
   const router = useRouter()
@@ -584,11 +583,6 @@ export default function ComprehensiveAdminDashboard() {
           name: 'Pengawasan Live',
           icon: Radio,
         },
-        {
-          id: 'log_aktivitas',
-          name: 'Log Aktivitas',
-          icon: History,
-        },
       ]
     }
 
@@ -652,11 +646,6 @@ export default function ComprehensiveAdminDashboard() {
         id: 'backup_data',
         name: 'Backup & Pemeliharaan',
         icon: Database,
-      },
-      {
-        id: 'log_aktivitas',
-        name: 'Log Aktivitas',
-        icon: History,
       },
     ]
   }, [currentUser])
@@ -1035,15 +1024,6 @@ export default function ComprehensiveAdminDashboard() {
               showNotification={showNotification}
               showConfirm={showConfirm}
               onNavigateToTopik={() => setActiveTab('modul_topik')}
-            />
-          )}
-
-          {activeTab === 'log_aktivitas' && (
-            <LogAktivitasView
-              currentUser={currentUser}
-              initialLogs={dashboardData?.recentLogs || []}
-              showNotification={showNotification}
-              showConfirm={showConfirm}
             />
           )}
         </main>

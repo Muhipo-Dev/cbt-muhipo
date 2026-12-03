@@ -15,18 +15,37 @@ interface TesHasilViewProps {
   showConfirm: (title: string, message: string, onConfirm: () => void) => void
 }
 
+type SortOption =
+  | 'NILAI_DESC'
+  | 'NILAI_ASC'
+  | 'KELAS_ASC'
+  | 'KELAS_DESC'
+  | 'NAMA_ASC'
+  | 'NAMA_DESC'
+  | 'NOMOR_ASC'
+
 export function TesHasilView({
   ujianList,
   showNotification,
   showConfirm,
 }: TesHasilViewProps) {
+  const [filterStatusTes, setFilterStatusTes] = useState<'ALL' | 'AKTIF' | 'ARSIP'>('ALL')
   const [selectedUjianId, setSelectedUjianId] = useState(ujianList[0]?.id || '')
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(false)
   const [regrading, setRegrading] = useState(false)
   const [search, setSearch] = useState('')
   const [filterKelas, setFilterKelas] = useState('ALL')
-  const [sortBy, setSortBy] = useState<'NILAI_DESC' | 'NILAI_ASC' | 'NOMOR_ASC' | 'NAMA_ASC'>('NILAI_DESC')
+  const [sortBy, setSortBy] = useState<SortOption>('NILAI_DESC')
+
+  const aktifCount = ujianList.filter((u) => u.status !== 'NONAKTIF').length
+  const arsipCount = ujianList.filter((u) => u.status === 'NONAKTIF').length
+
+  const filteredUjianList = ujianList.filter((u) => {
+    if (filterStatusTes === 'AKTIF') return u.status !== 'NONAKTIF'
+    if (filterStatusTes === 'ARSIP') return u.status === 'NONAKTIF'
+    return true
+  })
 
   const fetchHasil = async (ujianId: string) => {
     try {
@@ -44,14 +63,21 @@ export function TesHasilView({
   }
 
   useEffect(() => {
-    if (ujianList.length > 0 && (!selectedUjianId || !ujianList.some((u) => u.id === selectedUjianId))) {
-      setSelectedUjianId(ujianList[0].id)
+    if (filteredUjianList.length === 0) {
+      if (selectedUjianId !== '') setSelectedUjianId('')
+      setData(null)
+      return
     }
-  }, [ujianList, selectedUjianId])
+    if (!selectedUjianId || !filteredUjianList.some((u) => u.id === selectedUjianId)) {
+      setSelectedUjianId(filteredUjianList[0].id)
+    }
+  }, [filteredUjianList, selectedUjianId])
 
   useEffect(() => {
     if (selectedUjianId) {
       fetchHasil(selectedUjianId)
+    } else {
+      setData(null)
     }
   }, [selectedUjianId])
 
@@ -193,6 +219,8 @@ export function TesHasilView({
     const noB = String(b.siswa?.nomorPeserta || b.siswa?.username || '')
     const namaA = String(a.siswa?.name || '')
     const namaB = String(b.siswa?.name || '')
+    const kelasA = String(a.siswa?.kelas?.nama || a.kelas || '')
+    const kelasB = String(b.siswa?.kelas?.nama || b.kelas || '')
 
     if (sortBy === 'NILAI_DESC') {
       if (nilaiB !== nilaiA) return nilaiB - nilaiA
@@ -202,8 +230,21 @@ export function TesHasilView({
       if (nilaiA !== nilaiB) return nilaiA - nilaiB
       return noA.localeCompare(noB, 'id', { numeric: true, sensitivity: 'base' })
     }
+    if (sortBy === 'KELAS_ASC') {
+      const cmp = kelasA.localeCompare(kelasB, 'id', { numeric: true, sensitivity: 'base' })
+      if (cmp !== 0) return cmp
+      return namaA.localeCompare(namaB, 'id', { sensitivity: 'base' })
+    }
+    if (sortBy === 'KELAS_DESC') {
+      const cmp = kelasB.localeCompare(kelasA, 'id', { numeric: true, sensitivity: 'base' })
+      if (cmp !== 0) return cmp
+      return namaA.localeCompare(namaB, 'id', { sensitivity: 'base' })
+    }
     if (sortBy === 'NAMA_ASC') {
       return namaA.localeCompare(namaB, 'id', { sensitivity: 'base' })
+    }
+    if (sortBy === 'NAMA_DESC') {
+      return namaB.localeCompare(namaA, 'id', { sensitivity: 'base' })
     }
     return noA.localeCompare(noB, 'id', { numeric: true, sensitivity: 'base' })
   })
@@ -256,21 +297,38 @@ export function TesHasilView({
           </button>
 
           <select
+            aria-label="Filter Status Tes (Aktif atau Arsip)"
+            data-ai-field="filter-status-tes-hasil"
+            value={filterStatusTes}
+            onChange={(e) => setFilterStatusTes(e.target.value as 'ALL' | 'AKTIF' | 'ARSIP')}
+            className="min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-base sm:text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
+          >
+            <option value="ALL">Semua Tes ({ujianList.length})</option>
+            <option value="AKTIF">Tes Aktif ({aktifCount})</option>
+            <option value="ARSIP">Tes Arsip ({arsipCount})</option>
+          </select>
+
+          <select
+            aria-label="Pilih Jadwal Tes"
             value={selectedUjianId}
             onChange={(e) => setSelectedUjianId(e.target.value)}
-            className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
+            className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-base sm:text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
           >
-            {ujianList.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.judul}
-              </option>
-            ))}
+            {filteredUjianList.length === 0 ? (
+              <option value="">Tidak ada tes pada kategori ini</option>
+            ) : (
+              filteredUjianList.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.status === 'NONAKTIF' ? `[Arsip] ${u.judul}` : u.judul}
+                </option>
+              ))
+            )}
           </select>
         </div>
       </div>
 
       <MultiTesExportPanel
-        ujianList={ujianList}
+        ujianList={filteredUjianList}
         filterKelas={filterKelas}
         showNotification={showNotification}
       />
@@ -309,13 +367,16 @@ export function TesHasilView({
             aria-label="Urutkan Hasil Tes"
             data-ai-field="sort-hasil-tes"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as 'NILAI_DESC' | 'NILAI_ASC' | 'NOMOR_ASC' | 'NAMA_ASC')}
+            onChange={(e) => setSortBy(e.target.value as SortOption)}
             className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-white/10 text-base sm:text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
           >
             <option value="NILAI_DESC">Urutkan: Poin Tertinggi → Terendah</option>
             <option value="NILAI_ASC">Urutkan: Poin Terendah → Tertinggi</option>
-            <option value="NOMOR_ASC">Urutkan: Nomor Peserta (A-Z)</option>
-            <option value="NAMA_ASC">Urutkan: Nama Peserta (A-Z)</option>
+            <option value="KELAS_ASC">Urutkan: Kelas (A–Z)</option>
+            <option value="KELAS_DESC">Urutkan: Kelas (Z–A)</option>
+            <option value="NAMA_ASC">Urutkan: Alfabet Nama (A–Z)</option>
+            <option value="NAMA_DESC">Urutkan: Alfabet Nama (Z–A)</option>
+            <option value="NOMOR_ASC">Urutkan: Nomor Peserta (A–Z)</option>
           </select>
         </div>
       </div>

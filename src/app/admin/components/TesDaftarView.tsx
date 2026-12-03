@@ -57,7 +57,10 @@ export function TesDaftarView({
   }
 
   const [filterModul, setFilterModul] = useState('SEMUA')
-  const [sortBy, setSortBy] = useState<'TERBARU' | 'TERLAMA' | 'TANGGAL_DESC' | 'TANGGAL_ASC'>('TERBARU')
+  const [filterTanggal, setFilterTanggal] = useState('')
+  const [sortBy, setSortBy] = useState<
+    'TERBARU' | 'TERLAMA' | 'TANGGAL_DESC' | 'TANGGAL_ASC' | 'JAM_ASC' | 'JAM_DESC' | 'JUDUL_ASC' | 'JUDUL_DESC'
+  >('TERBARU')
   const [entriesPerPage, setEntriesPerPage] = useState(12)
   const [currentPage, setCurrentPage] = useState(1)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -476,16 +479,44 @@ export function TesDaftarView({
       matchModul = modulName.toLowerCase() === filterModul.toLowerCase()
     }
 
-    return matchSearch && matchStatus && matchModul
+    let matchTanggal = true
+    if (filterTanggal) {
+      const startDt = u.waktuMulai ? new Date(u.waktuMulai) : null
+      if (!startDt || isNaN(startDt.getTime())) {
+        matchTanggal = false
+      } else {
+        const y = startDt.getFullYear()
+        const m = String(startDt.getMonth() + 1).padStart(2, '0')
+        const d = String(startDt.getDate()).padStart(2, '0')
+        matchTanggal = `${y}-${m}-${d}` === filterTanggal
+      }
+    }
+
+    return matchSearch && matchStatus && matchModul && matchTanggal
   }).sort((a: any, b: any) => {
     const createdA = a.createdAt ? new Date(a.createdAt).getTime() : (a.waktuMulai ? new Date(a.waktuMulai).getTime() : 0)
     const createdB = b.createdAt ? new Date(b.createdAt).getTime() : (b.waktuMulai ? new Date(b.waktuMulai).getTime() : 0)
-    const startA = a.waktuMulai ? new Date(a.waktuMulai).getTime() : createdA
-    const startB = b.waktuMulai ? new Date(b.waktuMulai).getTime() : createdB
+    const startDtA = a.waktuMulai ? new Date(a.waktuMulai) : null
+    const startDtB = b.waktuMulai ? new Date(b.waktuMulai) : null
+    const startA = startDtA && !isNaN(startDtA.getTime()) ? startDtA.getTime() : createdA
+    const startB = startDtB && !isNaN(startDtB.getTime()) ? startDtB.getTime() : createdB
 
     if (sortBy === 'TERBARU') return createdB - createdA
     if (sortBy === 'TERLAMA') return createdA - createdB
     if (sortBy === 'TANGGAL_DESC') return startB - startA
+    if (sortBy === 'TANGGAL_ASC') return startA - startB
+    if (sortBy === 'JAM_ASC' || sortBy === 'JAM_DESC') {
+      const minsA = startDtA && !isNaN(startDtA.getTime()) ? startDtA.getHours() * 60 + startDtA.getMinutes() : 0
+      const minsB = startDtB && !isNaN(startDtB.getTime()) ? startDtB.getHours() * 60 + startDtB.getMinutes() : 0
+      if (minsA !== minsB) return sortBy === 'JAM_ASC' ? minsA - minsB : minsB - minsA
+      return startA - startB
+    }
+    if (sortBy === 'JUDUL_ASC') {
+      return String(a.judul || '').localeCompare(String(b.judul || ''), 'id', { numeric: true, sensitivity: 'base' })
+    }
+    if (sortBy === 'JUDUL_DESC') {
+      return String(b.judul || '').localeCompare(String(a.judul || ''), 'id', { numeric: true, sensitivity: 'base' })
+    }
     return startA - startB
   })
 
@@ -594,8 +625,8 @@ export function TesDaftarView({
           })}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <div className="relative sm:col-span-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+          <div className="relative sm:col-span-2 lg:col-span-2">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input
               type="text"
@@ -646,21 +677,64 @@ export function TesDaftarView({
             </select>
           </div>
 
+          <div className="relative flex items-center gap-1">
+            <input
+              type="date"
+              aria-label="Filter Tanggal Pelaksanaan Jadwal Tes"
+              data-ai-field="filter-tanggal-jadwal-tes"
+              value={filterTanggal}
+              onChange={(e) => {
+                setFilterTanggal(e.target.value)
+                setCurrentPage(1)
+              }}
+              title="Saring jadwal berdasarkan tanggal pelaksanaan"
+              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base sm:text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
+            />
+            {filterTanggal && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterTanggal('')
+                  setCurrentPage(1)
+                }}
+                aria-label="Reset filter tanggal"
+                title="Hapus filter tanggal"
+                className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-200 text-xs font-bold border border-slate-200 dark:border-slate-600 transition cursor-pointer shrink-0 touch-manipulation"
+              >
+                ×
+              </button>
+            )}
+          </div>
+
           <div>
             <select
               aria-label="Urutkan Jadwal Tes"
               data-ai-field="sort-jadwal-tes"
               value={sortBy}
               onChange={(e) => {
-                setSortBy(e.target.value as 'TERBARU' | 'TERLAMA' | 'TANGGAL_DESC' | 'TANGGAL_ASC')
+                setSortBy(
+                  e.target.value as
+                    | 'TERBARU'
+                    | 'TERLAMA'
+                    | 'TANGGAL_DESC'
+                    | 'TANGGAL_ASC'
+                    | 'JAM_ASC'
+                    | 'JAM_DESC'
+                    | 'JUDUL_ASC'
+                    | 'JUDUL_DESC'
+                )
                 setCurrentPage(1)
               }}
               className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-base sm:text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 cursor-pointer"
             >
-              <option value="TERBARU">Urutkan: Terbaru → Terlama</option>
-              <option value="TERLAMA">Urutkan: Terlama → Terbaru</option>
-              <option value="TANGGAL_ASC">Tanggal Pelaksanaan: Terdekat</option>
-              <option value="TANGGAL_DESC">Tanggal Pelaksanaan: Terbaru</option>
+              <option value="TERBARU">Urutkan: Dibuat Terbaru</option>
+              <option value="TERLAMA">Urutkan: Dibuat Terlama</option>
+              <option value="TANGGAL_ASC">Tanggal & Jam: Terdekat → Terjauh</option>
+              <option value="TANGGAL_DESC">Tanggal & Jam: Terjauh → Terdekat</option>
+              <option value="JAM_ASC">Jam Pelaksanaan: Pagi → Sore</option>
+              <option value="JAM_DESC">Jam Pelaksanaan: Sore → Pagi</option>
+              <option value="JUDUL_ASC">Judul Tes: A–Z</option>
+              <option value="JUDUL_DESC">Judul Tes: Z–A</option>
             </select>
           </div>
         </div>
